@@ -31,26 +31,25 @@
 
 ## 下载安装
 
-**GitHub 公开预发布：v0.6.7-r1 · Windows 11 x64**  
-[打开本版发布页](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/tag/v0.6.7-r1) · [安装与卸载说明](docs/releases/v0.6.7-r1.md) · [所有历史版本](https://github.com/littletaro97-arch/honor-magic-visual-community/releases)
+**GitHub 公开预发布 v0.8.2-r3 · Windows 11 x64**
 
-- [一键安装 ZIP](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.6.7-r1/MagicCommunity-Setup-0.6.7-r1-x64.zip) 包含安装程序、安装与验收说明、社区群二维码和校验清单。
-- [直接下载安装程序](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.6.7-r1/MagicCommunity-Setup-0.6.7-x64-unsigned-r1.exe)，双击后按向导安装。
-- [SHA-256 校验清单](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.6.7-r1/SHA256SUMS.txt) 可核对 ZIP 和安装程序。
+[下载标准离线安装程序](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/MagicCommunity-Setup-0.8.2-r3-x64-unsigned.exe) · [SHA-256 校验清单](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/SHA256SUMS.txt) · [本版说明和已知问题](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/tag/v0.8.2-r3) · [历史版本](https://github.com/littletaro97-arch/honor-magic-visual-community/releases)
 
-> 预发布安装程序未签名，可能触发 Windows 安全提示。安装向导会请求管理员权限，无需导入证书；下载后可用清单核对 SHA-256。
+安装包为未签名 EXE（125,872,758 字节）。下载后请核对 SHA-256，保存工作并退出旧版，双击安装程序并按向导授权。升级时请沿用原安装目录。已使用更高测试版本的用户无需降级。
+
+本版改进了通知来源识别、顶栏模块放置、录音和桌面搜索。部分全屏窗口的 Win+D 恢复、窗口动效及偶发退回 Windows 桌面的问题仍在排查。遇到异常请记录发生时间和操作。
 
 <details>
-<summary>已有 v0.6.7？查看升级与卸载说明</summary>
+<summary>使用旧版本的注意事项</summary>
 
-沿用原目录运行 r1 安装器。之后可从 **Windows 设置 → 应用 → 已安装的应用** 卸载。应用列表中的版本仍显示为 0.6.7。
+[旧版 v0.6.7-r1 卸载修复说明](docs/releases/v0.6.7-r1.md)。如遇旧版服务或目录归属检查失败，请记录原版本和报错，不要手动删除系统服务或修改目录权限。
 
 </details>
 
 ## 社区交流与群内测试
 
 - **QQ群：`1108281645`**。在 QQ 搜索群号即可申请加入，交流使用体验、反馈问题或参与测试。
-- **群内测试版**以群公告和群文件为准；本仓库上次记录为 **v0.7.9r3**。群内版本与 GitHub 公开预发布分开分发，可能有额外的兼容性或稳定性问题。
+- **群内测试版**以群公告和群文件为准。群内版本与 GitHub 公开预发布分开分发，可能有额外的兼容性或稳定性问题。
 - **反馈问题**可到 [GitHub Issues](https://github.com/littletaro97-arch/honor-magic-visual-community/issues)，建议附应用版本、Windows 版本和复现步骤。
 
 ## 开发说明
