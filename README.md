@@ -1,33 +1,58 @@
 <div align="center">
 
-<img src="assets/community/readme-icon.png" width="88" height="88" alt="Magic 视界社区版应用图标">
+<img src="assets/community/readme-icon.png" width="80" height="80" alt="Magic 视界社区版应用图标">
 
 # Magic 视界社区版
 
-**用大文件夹、桌面卡片和可自定义的顶栏与 Dock，整理你的 Windows 桌面。**
+**用大文件夹整理文件，用卡片查看近况，把常用操作放到顶栏和 Dock。**
 
 ![Windows 11 x64](https://img.shields.io/badge/Windows_11-x64-2563EB?style=flat-square)
 ![社区预览](https://img.shields.io/badge/状态-社区预览-334155?style=flat-square)
 [![AGPL-3.0-only](https://img.shields.io/badge/License-AGPL--3.0--only-475569?style=flat-square)](LICENSE)
 
-**[下载安装](#下载安装)** · [功能一览](#功能一览) · [QQ群与反馈](#社区交流与群内测试) · [开发说明](#开发说明)
+**[下载安装](#下载安装)**　·　[界面预览](#界面预览)　·　[QQ群与反馈](#社区交流与群内测试)　·　[开发说明](#开发说明)
 
-社区独立项目，非荣耀官方产品。
+![桌面全景，左侧是不同尺寸的文件夹，右侧可切换宫格和列表，下方是 Dock](docs/showcase/overview.jpg)
+
+社区独立项目，非荣耀官方产品。截图包含测试版界面，功能以所安装的版本为准。
 
 </div>
 
----
+## 界面预览
 
-## 功能一览
+### 从桌面直接找到文件
 
-| 功能 | 可以做什么 |
-| --- | --- |
-| 桌面与大文件夹 | 在统一网格中整理应用和文件，用虚拟大文件夹归类常用项目。 |
-| 桌面卡片 | 把常用信息与入口放到桌面，按需管理卡片和布局。 |
-| 顶栏与 Dock | 自定义常用入口，通过顶栏弹窗和 Dock 访问常用功能与应用。 |
-| 文件操作 | 延续 Windows 文件操作和通用拖放习惯。 |
+一个项目占一格，还是展开成两列清单？按内容选择文件夹尺寸。文件名较长时切到列表，靠图标辨认时切回宫格。
 
-项目仍处于预览阶段，优先考虑低占用、低延迟与低续航影响；实际兼容性以真机表现为准。
+![横向、纵向、宫格和列表等多种尺寸的大文件夹](docs/showcase/sizes.jpg)
+
+| 调整桌面网格 | 排列文件 |
+|:--|:--|
+| [![设置桌面图标行数、列数和对齐方向](docs/showcase/layout.jpg)](docs/showcase/layout.jpg) | [![大文件夹排序菜单](docs/showcase/folder-menu.jpg)](docs/showcase/folder-menu.jpg) |
+| 修改行列数时，虚线会标出每个图标的位置。 | 按名称、日期、类型或大小排序，也可以手动排列。 |
+
+### 把每天会看的信息放到桌面
+
+在卡片库里挑选待办、电量、录音、倒数日或每日英语。常用的卡片可以留在手边，减少来回切换窗口。
+
+![桌面卡片库，展示待办事项、耗电看板、录音、屏幕使用时长、倒数日、今日英语和每日一言](docs/showcase/library.jpg)
+
+<details>
+<summary><b>查看桌面分页、顶栏模块和窗口动效</b></summary>
+
+| 桌面分页 | 顶栏模块 |
+|:--|:--|
+| [![右键新建和切换桌面页面](docs/showcase/paging.jpg)](docs/showcase/paging.jpg) | [![在顶栏菜单选择电池、网速、截图等模块](docs/showcase/bar.jpg)](docs/showcase/bar.jpg) |
+| 在当前页的前后新建页面，分开放置工作和日常项目。 | 右键勾选需要的模块。图中的 AI Dynamic Island 为外部扩展。 |
+
+| 窗口动效 | 桌面快捷操作 |
+|:--|:--|
+| [![预览窗口收起与展开并调整播放速度](docs/showcase/effects.jpg)](docs/showcase/effects.jpg) | [![录音与荣耀服务中心卡片](docs/showcase/everyday.jpg)](docs/showcase/everyday.jpg) |
+| 预览漏斗收拢或均匀缩放，调整播放速度，也可跟随 Windows。 | 右键录音卡片打开保存目录。荣耀服务入口取决于本机已安装的组件。 |
+
+</details>
+
+截图中的壁纸、应用图标和品牌标识仅用于展示实际使用环境，相关权利归各自权利人所有。
 
 ## 下载安装
 
