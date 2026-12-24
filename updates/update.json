@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
   "repository": "littletaro97-arch/honor-magic-visual-community",
-  "generatedAtUtc": "2026-11-26T11:11:18.232804+00:00",
+  "generatedAtUtc": "2026-12-24T10:41:12.208743+00:00",
   "releases": [
     {
-      "tag_name": "v0.6.7-r1",
+      "tag_name": "v0.8.2-r3",
       "draft": false,
       "prerelease": true,
-      "published_at": "2026-11-26T11:11:07Z",
-      "body": "适用于 Windows 11 x64。此预发布修复 v0.6.7 在卸载时弹出 `Cannot call \"WizardSilent\" function during Uninstall` 的问题。\n\n## 下载与安装\n\n- [完整安装 ZIP](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.6.7-r1/MagicCommunity-Setup-0.6.7-r1-x64.zip) 包含一键安装器、安装与验收说明、更新说明、社区群二维码、第三方许可和校验清单。解压后运行包内的 EXE。\n- [一键安装程序](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.6.7-r1/MagicCommunity-Setup-0.6.7-x64-unsigned-r1.exe) 可直接运行。安装向导会请求管理员权限，无需导入证书。\n- [SHA-256 校验清单](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.6.7-r1/SHA256SUMS.txt) 可校验这两个下载文件。\n\n已有 v0.6.7 的用户，关闭旧卸载报错窗口后运行 r1 安装器，沿用原目录覆盖安装。安装完成后，从 **Windows 设置 → 应用 → 已安装的应用** 选择卸载。希望保留布局、卡片和反馈数据时，在社区版的卸载提示中选择「是」。Windows 应用列表仍会显示 0.6.7。\n\n## 本版改动\n\n- 修复卸载入口调用安装向导的静默检查，覆盖安装会更新卸载程序。\n- v0.6.7 基于 v0.6.6r3，带来玻璃材质、桌面拖放落位过渡、定时电源面板输入框对齐、Dock 右键过渡和音乐预览间距调整。\n\n## 验证\n\n在隔离目录复现旧版报错，并验证同版本覆盖安装后可以正常卸载。安装器的四项只读预检通过，应用载荷的 1,495 个文件与 v0.6.7 一致。实际桌面安装与卸载以真机验收为准。\n\n## 发布范围\n\n安装程序的构建标识为 `34c6fdf`，内含的应用构建标识为 `421a444`。GitHub 自动生成的源码归档对应仓库已公开提交 `96c174b`。\n"
+      "published_at": "2026-12-24T10:40:57Z",
+      "body": "适用于 Windows 11 x64 的社区预览版。此页提供 0.8.2-r3 标准离线安装程序，未签名。已在使用更高测试版本的用户无需降级。\n\n## 下载与安装\n\n- [下载标准版 EXE](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/MagicCommunity-Setup-0.8.2-r3-x64-unsigned.exe)（125,872,758 字节）。[下载 SHA-256 校验清单](https://github.com/littletaro97-arch/honor-magic-visual-community/releases/download/v0.8.2-r3/SHA256SUMS.txt)。\n- 安装前请保存工作，退出正在运行的社区版。升级请沿用原安装目录。安装向导会请求管理员权限，Windows 可能提示未知发布者。安装后请正常启动桌面，避免以管理员身份运行整个桌面造成文件拖放异常。\n- 请用 PowerShell 的 `Get-FileHash` 核对文件。SHA-256 为 `E3050AFF429559416C5BAE18DF905D6AFA97F5459081CC686B52B52EF3B880FA`。\n\n## 本版变化\n\n- 顶栏新增模块可按右键位置贴靠。设置的「关于」页面增加联系我们入口。\n- 录音卡片支持暂停和继续，倒数日卡片支持自选图片及调整通透度。改进桌面搜索及卡片拖动区域。\n- 改进通知来源与图标识别，调整用机时长卡片的统计和展示。\n- 调整全屏窗口的 Win+D 隔离、Dock 取回和窗口动效。\n\n## 已知问题与反馈\n\n- 部分全屏游戏的显示桌面与取回操作、部分窗口的收起和展开动效仍可能异常。\n- 收到过桌面退回 Windows、顶栏和 Dock 仍显示但部分点击无响应的反馈。请记录发生时间与操作，保存工作后可尝试正常退出并重新启动社区版。后续自动恢复补丁未包含在 r3 内。\n- 旧版覆盖安装如遇服务或目录归属校验失败，请保留报错信息及旧版本号，不要手动删除系统服务或修改目录权限。\n- [提交反馈](https://github.com/littletaro97-arch/honor-magic-visual-community/issues) 时请注明版本与复现步骤，先移除个人信息。此标签用于分发预编译安装包，GitHub 自动生成的源码归档对应公开仓库快照，不对应本次二进制的完整构建树。"
     }
   ]
 }
