@@ -56,6 +56,104 @@ internal sealed partial class NativeSystemUiSession
     private long loadedStartCacheStamp = -1;
     private string StartPinCachePath => Path.Combine(deployment.DataDirectory, "start-pin-cache.json");
     private bool appsAll;
+    private bool launcherGrid;
+    // Retain only application identities in memory. Freeze the order per opening.
+    private readonly List<(string id,string exe,string aumid)> gridHistory = [];
+    private (string id,string exe,string aumid)[] gridOrder = [];
+
+    private string GridHistoryPath=>Path.Combine(deployment.DataDirectory,"launcher-recent.json");
+    private bool gridHistoryLoaded;
+    private void ReadHistoryOnce(){
+        if(gridHistoryLoaded)return;
+        gridHistoryLoaded=true;
+        try{
+            if(File.Exists(GridHistoryPath))
+                foreach(var saved in (JsonSerializer.Deserialize<string[]>(File.ReadAllText(GridHistoryPath))??[])
+                    .Where(x=>!string.IsNullOrEmpty(x)&&x.Length<=512).Distinct().Take(8))
+                    gridHistory.Add((saved,"",""));
+        }catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException){}
+    }
+    private void RememberGridApp(string id,string exe,string aumid)
+    {
+        if(id.Length==0 && exe.Length==0 && aumid.Length==0)return;
+        lock(gridHistory){
+            ReadHistoryOnce();
+            var key=(id,exe,aumid);
+            if(gridHistory.Count>0 && gridHistory[0]==key)return;
+            gridHistory.Remove(key);
+            gridHistory.Insert(0,key);
+            if(gridHistory.Count>40)gridHistory.RemoveAt(40);
+            if((startCatalog??(appScan is {IsCompletedSuccessfully:true} scan?scan.Result:null)) is {} cat)
+                SaveRecentGrid(cat);
+        }
+    }
+    private void SaveRecentGrid(WindowsStartCatalog cat){
+        lock(gridHistory){
+            ReadHistoryOnce();
+            var ordered=RecentItems(cat.All,gridHistory).Select(a=>a.Id).ToArray();
+            if(ordered.Length==0||ordered.SequenceEqual(lastSaved))return;
+            try{StateStore.AtomicWrite(GridHistoryPath,JsonSerializer.Serialize(ordered),null);lastSaved=ordered;}
+            catch(Exception ex) when(ex is IOException or UnauthorizedAccessException){}
+        }
+    }
+    private string[] lastSaved=[];
+    private HashSet<string>? gridWindowIds;
+    private void ObserveGridFocus(JsonElement snapshot)
+    {
+        var windows=Array(snapshot,"windows").ToArray();
+        var now=windows.Select(w=>Text(w,"id")).ToHashSet(StringComparer.Ordinal);
+        var previous=Interlocked.Exchange(ref gridWindowIds,now);
+        foreach(var w in windows.OrderBy(w=>Flag(w,"focused"))){
+            if(!Flag(w,"focused") && (previous is null || previous.Contains(Text(w,"id"))))continue;
+            string exe=Text(w,"executable"),umid=Text(w,"aumid"),id="";
+            // Match hosted apps without retaining titles or document names.
+            string title=Text(w,"title");
+            if(title.Length is >0 and <100 && (exe.EndsWith("ApplicationFrameHost.exe",StringComparison.OrdinalIgnoreCase)
+                ||exe.Contains(@"\WindowsApps\",StringComparison.OrdinalIgnoreCase)||umid.Length>0)){
+                var names=applicationEntries.Where(a=>string.Equals(a.Name,title,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if(names.Length==1)id=names[0].Id;
+            }
+            RememberGridApp(id,exe,umid);
+        }
+    }
+    private static StartApplication[] RecentItems(StartApplication[] list,IEnumerable<(string id,string exe,string aumid)> order)
+    {
+        var recent=new List<StartApplication>();
+        var gridRecent=new HashSet<string>();
+        foreach(var key in order){
+            var found=list.FirstOrDefault(a=>key.id.Length>0 && a.Id==key.id || key.aumid.Length>0 &&
+                string.Equals(a.Aumid,key.aumid,StringComparison.OrdinalIgnoreCase));
+            if(found is null && key.exe.Length>0){
+                var matches=list.Where(a=>string.Equals(a.ResolvedExecutable,key.exe,StringComparison.OrdinalIgnoreCase)
+                    ||string.Equals(a.Target,key.exe,StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                if(matches.Length==1)found=matches[0];
+            }
+            if(found is not null && gridRecent.Add(found.Id))recent.Add(found);
+            if(recent.Count==8)break;
+        }
+        return recent.ToArray();
+    }
+    private StartApplication[] gridSide=[];
+    private StartApplication[] LauncherItems(WindowsStartCatalog catalog){
+        var list=LauncherCatalog.Unique(catalog.All.Where(LauncherCatalog.Include))
+            .OrderBy(a=>LauncherCatalog.Initial(a.Name)).ThenBy(a=>a.Name,LauncherCatalog.Names).ThenBy(a=>a.Id,StringComparer.Ordinal).ToArray();
+        SaveRecentGrid(catalog);
+        gridSide=RecentItems(list,gridOrder).Take(5).ToArray();
+        return list;
+    }
+    private async Task GridWebSearch(string query,string token)
+    {
+        query=query.Trim();
+        if(query.Length==0)return;
+        try{
+            var target=CompositionDesktopRuntime.BrowserSearch(query);
+            await Task.Run(()=>Process.Start(target)?.Dispose(),stop.Token);
+            await popups.Close(stop.Token);
+        }catch(Exception e) when(e is InvalidOperationException or System.ComponentModel.Win32Exception){
+            appsNotice="无法启动默认浏览器，请检查系统默认应用设置。";
+            await UpdateAppsPanel(token,true);
+        }
+    }
     private string appsSearch = "", appsNotice = "", appsSelectedGroup = "";
     private const int SearchSubmit = 21;
     private int appsWindowFirst, appsFolderFirst, appsRevision;
@@ -88,10 +186,11 @@ internal sealed partial class NativeSystemUiSession
                 .SelectMany(folder => folder.Items).ToHashSet(StringComparer.Ordinal);
             return pinnedApps.Where(app => app.Available && !otherMembers.Contains(app.Id)).ToArray();
         }
-        if (!appsAll) return StartMenuFolders.Pinned(pinnedApps, appsLayout.Folders, appsLayout.Order);
+        if (!appsAll) return StartMenuFolders.Pinned(pinnedApps, appsLayout.Folders, appsLayout.Order).Where(a=>a.Children is not null || LauncherCatalog.Include(a)).ToArray();
         if (startCatalog is null) return [];
 
         startViews ??= new(startCatalog);
+        if (launcherGrid) return LauncherItems(startCatalog);
         return AllAppsMode == WindowsStartViews.Category ? startViews.Categories : startViews.Alphabetical;
     }
 
@@ -122,6 +221,8 @@ internal sealed partial class NativeSystemUiSession
         // The first frame can keep using the last immutable catalog meanwhile.
         if(catalog.Pins is {} pins&&before!=0&&before==WindowsStartCatalog.LayoutStamp())
             WindowsStartCatalog.SavePinCache(StartPinCachePath,before,pins);
+        LauncherCatalog.CheckIcons(catalog.All,cancellation);
+        SaveRecentGrid(catalog);
         log("independent_apps_catalog_ready", new { ms = timer.ElapsedMilliseconds, pins = catalog.Pins?.Length, all = catalog.All.Length });
         return catalog;
     }
@@ -131,7 +232,9 @@ internal sealed partial class NativeSystemUiSession
         Interlocked.Increment(ref startPanelBuilds);
         if (opening)
         {
-            appsAll = false;
+            appsAll = true;
+            launcherGrid = true;
+            lock(gridHistory){ ReadHistoryOnce();gridOrder=gridHistory.ToArray(); }
             ClearAppsSearch();
             appsNotice = "";
             appsFolder = null;
@@ -151,15 +254,16 @@ internal sealed partial class NativeSystemUiSession
             long stamp = opening ? startPreparation.Cached?.Stamp??startLayoutStamp : startLayoutStamp;
             if (appScan is { IsCompletedSuccessfully: true } completed && !ReferenceEquals(startCatalog, completed.Result))
             {
+                bool keepPosition = !opening && launcherGrid && appsAll && startCatalog is not null &&
+                    startCatalog.All.Select(a=>a.Id).SequenceEqual(completed.Result.All.Select(a=>a.Id));
                 startCatalog = completed.Result;
                 startViews = null;
                 if (startCatalog.Pins is not null) windowsPinnedApps = startCatalog.Pins;
-                ResetAppsScroll();
-                preserveScroll = false;
+                if(keepPosition) preserveScroll = true;
+                else { ResetAppsScroll(); preserveScroll = false; }
             }
 
-            if (appScan is null || opening && appScan.IsCompleted &&
-                (stamp != startLayoutStamp || DateTimeOffset.UtcNow - appsRead > TimeSpan.FromMinutes(1) || !appScan.IsCompletedSuccessfully || startCatalog?.PinReadError is not null))
+            if (appScan is null || opening && appScan.IsCompleted)
                 BeginAppScan(stamp);
             scan = appScan!;
 
@@ -192,9 +296,9 @@ internal sealed partial class NativeSystemUiSession
         panel.Data["appsTotal"] = list.Length;
         if (appsAll)
         {
-            panel.Data["appsMode"] = AllAppsMode;
+            panel.Data["appsMode"] = launcherGrid ? "launcher" : AllAppsMode;
             panel.Data["appsModePreference"] = WindowsStartViews.Known(appsLayout.AllAppsView) ?? "follow";
-            if (AllAppsMode != WindowsStartViews.Category && startViews is not null)
+            if (!launcherGrid && AllAppsMode != WindowsStartViews.Category && startViews is not null)
                 panel.Data["appsAlphabet"] = JsonSerializer.SerializeToNode(startViews.LetterGroups.Select(group =>
                     new { label = group.Label, count = group.Count }));
         }
@@ -219,8 +323,8 @@ internal sealed partial class NativeSystemUiSession
             if (!appsAll && appsFoldersWritable) Control("apps-folder-add", "新建文件夹", "new");
             if (appsAll && openedFolder is null)
             {
-                Control("apps-display", "视图 · " + WindowsStartViews.Label(AllAppsMode), "display");
-                if (AllAppsMode != WindowsStartViews.Category && list.Length > 0)
+                Control("apps-display", launcherGrid ? "视图 · 网格" : "视图 · " + WindowsStartViews.Label(AllAppsMode), "display");
+                if (!launcherGrid && AllAppsMode != WindowsStartViews.Category && list.Length > 0)
                     Control("apps-index", "字母索引", "index");
             }
             if (openedFolder is not null)
@@ -240,14 +344,14 @@ internal sealed partial class NativeSystemUiSession
         offeredApps.Clear();
         offeredFolderMembers.Clear();
         var rows = panel.Data["rows"]!.AsArray();
-        void AddTiles(StartApplication[] items, int offset, int count, bool inFolder)
+        void AddTiles(StartApplication[] items, int offset, int count, bool inFolder, bool side=false)
         {
             var identities = new HashSet<string>(StringComparer.Ordinal);
             for (int index = 0; index < offset + count; index++)
             {
                 var app = items[index];
                 string id = identities.Add(app.Id) ? app.Id : app.Id + "-" + index;
-                string rowId = inFolder ? "app:inside:" + id : id;
+                string rowId = side ? "app:recent-grid:" + id : inFolder ? "app:inside:" + id : id;
                 if (index < offset) continue;
                 offeredApps.Add(rowId, app);
                 if (inFolder) offeredFolderMembers.Add(rowId);
@@ -257,6 +361,7 @@ internal sealed partial class NativeSystemUiSession
                     image: app.Children is null ? NativeAppsLayout.IconPath(app) : "", active: draft?.Items.Contains(app.Id) == true || app.Id == appsSelectedGroup);
                 var row = rows.Last()!.AsObject();
                 AddStartAppMetadata(row, app);
+                if (side) row["gridRecent"] = true;
                 if (canGroup || canMoveMembers) row["appIdentity"] = app.Id;
                 // Keep the combined grid and folder response inside the renderer transport budget.
                 if (row["folderIcons"] is JsonArray previews)
@@ -270,6 +375,7 @@ internal sealed partial class NativeSystemUiSession
             }
         }
 
+        if(launcherGrid && appsAll && startCatalog is not null)AddTiles(gridSide,0,gridSide.Length,false,true);
         AddTiles(list, first, length, false);
         if (openedFolder is not null) AddTiles(children, childFirst, childLength, true);
 
@@ -619,6 +725,7 @@ internal sealed partial class NativeSystemUiSession
                 case "view": appsAll = !appsAll; appsFolder = null; ClearAppsSearch(); appsNotice = ""; ResetAppsScroll(); break;
                 case "display":
                     if (!appsAll || appsFolder is not null || pressed != Math.Truncate(pressed) || pressed is < 0 or > 3) return;
+                    launcherGrid = false;
                     string? choice = WindowsStartViews.Choice((int)pressed);
                     if (choice is null) windowsAppsView = WindowsStartViews.ReadPreference();
                     if (choice != appsLayout.AllAppsView)
@@ -635,17 +742,20 @@ internal sealed partial class NativeSystemUiSession
                     {
                         if (pressed == SearchSubmit) await OpenSearchUri(NativeAppsLayout.WindowsSearchUri(query));
                     }
-                    else if (pressed == SearchSubmit && NativeAppsLayout.BrowserAddressUri(query) is { } address)
-                        await OpenSearchUri(address);
-                    else if (pressed == SearchSubmit && query == appsSearch && appsSearchSelected.Length != 0)
-                        await OpenStartSearchResult(appsSearchSelected);
+                    else if (pressed == SearchSubmit) await GridWebSearch(query,token);
                     else await StartAppsSearch(query, token);
                     return;
                 case "search-submit":
-                    await OpenSearchUri(NativeAppsLayout.WindowsSearchUri(Text(fields, "search")));
+                    var explorerQuery = Text(fields, "search");
+                    if (string.IsNullOrWhiteSpace(explorerQuery))
+                    {
+                        await popups.Close(stop.Token);
+                        Process.Start(AppsShortcutProcess(""))?.Dispose();
+                    }
+                    else await OpenSearchUri(NativeAppsLayout.WindowsSearchUri(explorerQuery));
                     return;
                 case "search-web":
-                    await OpenSearchUri(NativeAppsLayout.BrowserTargetUri(Text(fields, "search")));
+                    await GridWebSearch(Text(fields, "search"),token);
                     return;
                 case "search-back": ClearAppsSearch(); ResetAppsScroll(); break;
                 case "search-filter":
@@ -712,6 +822,7 @@ internal sealed partial class NativeSystemUiSession
                     await popups.Close(stop.Token);
                     if (app.TileArguments is not null) NativeJumpLists.ActivateStartTile(app.Aumid, app.TileArguments);
                     else Launch(args, false);
+                    RememberGridApp(app.Id,app.ResolvedExecutable,app.Aumid);
                     return;
                 }
                 if (pressed == button) await StartAppAction(app, (StartContextAction)button, token);

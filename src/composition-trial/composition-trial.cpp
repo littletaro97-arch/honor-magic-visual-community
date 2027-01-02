@@ -13,6 +13,51 @@
 #include "native-menus.h"
 #include "native-start-search-card.h"
 #include "native-shell.h"
+inline float NativePopup::AlignDockFooter(){
+    using namespace NativeAppsPanel;
+    if(!app.shell||!hwnd)return 0;
+    auto screen=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+    POINT origin{};ClientToScreen(hwnd,&origin);
+    float count=float(std::count_if(rows.begin(),rows.end(),IsShortcut));
+    for(auto const &[id,bar]:app.shell->bars){
+        if(!bar||!bar->dock||!bar->visible||!bar->hwnd||bar->Vertical()||bar->gridSuppressed||bar->taskbarSuppressed||
+           MonitorFromWindow(bar->hwnd,MONITOR_DEFAULTTONEAREST)!=screen)continue;
+        auto b=bar->full;
+        float k=96.f/dpi,y=((b.top+b.bottom)*.5f-origin.y)*k-contentY;
+        float space=(b.left-origin.x)*k-contentX-Inset-8;
+        float right=width-Inset;
+        float side=std::min({std::clamp(bar->iconSize*bar->dpi/dpi,36.f,44.f),space/std::max(count,1.f)-8,
+            right-((b.right-origin.x)*k-contentX)-8,(b.bottom-b.top)*k});
+        if(side<22||y-side/2<height-Footer)return 0;
+        float left=Inset;
+        for(auto &row:rows){
+            bool power=row.id==L"apps-power";
+            if(!power&&!IsShortcut(row))continue;
+            float x=power?right-side:left;
+            row.rect={x,y-side/2,x+side,y+side/2};
+            if(!power)left+=side+8;
+        }
+        return y+side/2+1;
+    }
+    return 0;
+}
+inline void NativePopup::PresentLauncherDock(){
+    if(!app.shell||!hwnd)return;
+    auto screen=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+    for(auto const &[id,bar]:app.shell->bars){
+        if(!bar||!bar->dock||!bar->visible||!bar->hwnd||bar->gridSuppressed||bar->taskbarSuppressed||
+           MonitorFromWindow(bar->hwnd,MONITOR_DEFAULTTONEAREST)!=screen)continue;
+        SetPropW(hwnd,L"Magic.GridDock",bar->hwnd);
+
+        // Owned top-level windows remain above their owner when it is activated
+        // or raised by DWM. Detach before hiding or disposing the launcher.
+        if(!GetWindow(bar->hwnd,GW_OWNER)&&GetWindowThreadProcessId(bar->hwnd,nullptr)==GetCurrentThreadId())
+            SetWindowLongPtrW(bar->hwnd,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(hwnd));
+        bar->Reveal();
+        SetWindowPos(bar->hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_NOOWNERZORDER);
+        break;
+    }
+}
 #include "native-tray-hover-input.h"
 #include "native-backdrop.h"
 #include "native-desktop-menu.h"

@@ -81,7 +81,16 @@ inline void NativePopup::LayoutAppsSearch()
     int filter=0,index=0;
     for(auto &row:rows){
         row.offscreen=false;
-        if(row.id==L"search")row.rect={Inset,18,explorerRight-106,50};
+        if(row.id==L"search"&&DesktopGrid()&&width>=740){
+            auto half=std::min(340.f,(width-320.f)*.5f);
+            row.rect={width*.5f-half,10,width*.5f+half,50};
+        }else if(row.id==L"apps-search-submit"&&DesktopGrid()&&width>=740){
+            float x=width*.5f+std::min(340.f,(width-320.f)*.5f)+8;
+            row.rect={x,10,x+101,50};
+        }else if(row.id==L"apps-search-web"&&DesktopGrid()&&width>=740){
+            float x=width*.5f-std::min(340.f,(width-320.f)*.5f)-8;
+            row.rect={x-141,10,x,50};
+        }else if(row.id==L"search")row.rect={Inset,18,explorerRight-106,50};
         else if(row.id==L"apps-search-submit")row.rect={explorerRight-101,18,explorerRight,50};
         else if(row.id==L"apps-search-web")row.rect={right-webWidth,18,right,50};
         else if(row.id==L"apps-search-back")row.rect={Inset,61,Inset+45,92};
@@ -140,7 +149,7 @@ inline void NativePopup::PaintAppsSearch(ID2D1DeviceContext *canvas)
             canvas->PushAxisAlignedClip({Inset,appearanceTop,appsSearchSplit-10,appearanceTop+appearanceView},D2D1_ANTIALIAS_MODE_ALIASED);
             auto meta=i<static_cast<int>(values.Size())?values.GetAt(i).GetObject():JsonObject{};
             auto category=Str(meta,L"searchCategory");
-            NativeFileSelection::Paint(canvas,b,NativeFileSelection::Radius,row.active,materialPreview&&i==hover,i==focus);
+            NativeFileSelection::Paint(canvas,b,NativeFileSelection::Radius,searchChoice.empty()?row.active:searchChoice==row.id,materialPreview&&i==hover,i==focus||searchChoice==row.id);
             float center=(b.top+b.bottom)*.5f;
             if(category==L"apps")PaintAppsIcon(p,row,{b.left+9,center-14,b.left+37,center+14},false,ink);
             else p.Icon(SearchGlyph(category),{b.left+12,center-11,b.left+34,center+11},t.Accent());
@@ -152,7 +161,7 @@ inline void NativePopup::PaintAppsSearch(ID2D1DeviceContext *canvas)
         }
 
         bool search=row.id==L"search",webSearch=row.id==L"apps-search-web";
-        if(search)PaintEdit(p,row);
+        if(webSearch&&searchChoice.empty())p.Fill(b,t.Accent(.14f),NativeMetrics::ControlRadius);
         else if(webSearch)p.Fill(b,t.SectionFilm(),NativeMetrics::ControlRadius);
         if(row.id==L"apps-search-open"){
             p.Fill(b,t.Accent(),NativeMetrics::ControlRadius);
@@ -165,8 +174,7 @@ inline void NativePopup::PaintAppsSearch(ID2D1DeviceContext *canvas)
         if(!search)p.Interaction(InteractionRegion(i),false,materialPreview&&i==hover,i==focus);
         if(PaintFooterIcon(p,row,ink))continue;
         if(search){
-            p.Icon(L"search",{b.left+8,b.top+7,b.left+26,b.top+25},t.MaterialMuted());
-            if(!hwnd)p.Text(row.label,{b.left+34,b.top,b.right-8,b.bottom},NativePanelType::Body,t.MaterialMuted());
+            PaintCardSearch(p,row);
         }else if(webSearch){
             float span=b.right-b.left;
             float iconLeft=span<50?(b.left+b.right-16)/2:b.left+8;

@@ -16,6 +16,9 @@ inline void NativePopup::LayoutAppsPanel()
     int loaded=static_cast<int>(Num(data,L"appsLoaded",total));
     int columns=Columns(width);
     auto mode=Str(data,L"appsMode");
+    bool stacked=mode==L"launcher"&&VerticalRecent();
+    float rail=mode==L"launcher"&&!stacked?std::clamp(width*.24f,154.f,480.f):0;
+    if(rail)columns=std::min(Columns(width-rail),7);
     if(mode==L"category")columns=std::min(columns,6);
     appsCatalog.Build(data,total,columns);
     appsLetterHeadings.clear();
@@ -32,6 +35,14 @@ inline void NativePopup::LayoutAppsPanel()
     float recentGap=recentRows?std::min(RowStep,recentRoom-recentRows*RecentRow):0;
     float gridBottom=recentRows?bottom-recentRows*RecentRow-recentGap-RecentHeading:bottom;
     int bands=Rows(gridBottom+Footer,top);
+    float pitch=RowStep;
+    if(mode==L"launcher"){
+        top+=12;
+        if(stacked)gridBottom-=122;
+        gridBottom-=std::min(45.f,height*.04f);
+        bands=std::clamp(static_cast<int>((gridBottom-top+Gap)/118.f),1,4);
+        pitch=std::max(RowStep,(gridBottom-top+Gap)/bands);
+    }
     int pinnedBands=std::min(bands,(total+columns-1)/columns);
     float pinnedEnd=pinnedBands?top+pinnedBands*RowStep-Gap:top;
     float recentY=pinnedEnd+recentGap+RecentHeading;
@@ -75,8 +86,17 @@ inline void NativePopup::LayoutAppsPanel()
         }
     }else{
         maximum=scrollForWindow(scroll,appsPendingScroll,appsScrollFraction[0],first,loaded,total,columns,bands);
-        setGrid(appsRootGrid,Inset,top,right-10,columns,bands);
-        appsRootGrid.viewport.bottom=std::min(appsRootGrid.viewport.bottom,gridBottom);
+        float inset=mode==L"launcher"?std::max(Inset,width*.02f):Inset;
+        setGrid(appsRootGrid,inset,top,width-inset-10-rail,columns,bands);
+        if(mode==L"launcher"){
+            int low=(first+columns-1)/columns;
+            int high=std::min(maximum,(first+loaded)/columns-bands);
+            if(first+loaded>=total)high=maximum;
+            scroll=std::clamp(scroll,low,std::max(low,high));
+            if(scroll>=high)appsScrollFraction[0]=0;
+        }
+        appsRootGrid.pitch=pitch;
+        appsRootGrid.viewport.bottom=std::min(top+bands*pitch-Gap,gridBottom);
     }
     appearanceTop=top;appearanceView=std::max(1.f,appsRootGrid.viewport.bottom-top);
     appearanceOverflow=maximum*RowStep;appearanceOffset=(scroll+appsScrollFraction[0])*RowStep;
@@ -99,9 +119,20 @@ inline void NativePopup::LayoutAppsPanel()
         appsChildScroll=0;appsChildPending=-1;appsChildOverflow=0;appsChildGrid={};appsScrollFraction[1]=0;
     }
 
-    int index=first,childIndex=childFirst,recentIndex=0;
+    int index=first,childIndex=childFirst,recentIndex=0,railIndex=0;
     auto titleY=54.f;
     for(auto &row:rows){
+        if(mode==L"launcher"&&row.id.starts_with(L"app:recent-grid:")){
+            if(stacked){
+                float w=(width-2*Inset)/5,x=Inset+railIndex++*w;
+                layout(row,{x,gridBottom+37,x+w-6,gridBottom+120});continue;
+            }
+            float left=appsRootGrid.viewport.right+30;
+            float gap=std::min(57.f,(gridBottom-top-28)/5);
+            float y=top+28+gap*railIndex++;
+            layout(row,{left,y,width-Inset,y+gap-2});
+            continue;
+        }
         if(IsTile(row)){
             bool child=IsChild(row);
             auto const &grid=child?appsChildGrid:appsRootGrid;
@@ -111,7 +142,7 @@ inline void NativePopup::LayoutAppsPanel()
                 if(!row.offscreen)row.rect=alphabetSlots[slot];
             }else{
                 int slot=(child?childIndex++:index++)-(child?appsChildScroll:scroll)*grid.columns;
-                float shift=appsScrollFraction[child]*RowStep;
+                float shift=appsScrollFraction[child]*grid.pitch;
                 row.offscreen=slot<0||slot>=grid.columns*(grid.bands+(shift>0?1:0));
                 if(!row.offscreen){
                     row.rect=grid.Slot(slot);
@@ -128,8 +159,14 @@ inline void NativePopup::LayoutAppsPanel()
                 float x=Inset+(slot%recentColumns)*span,y=recentY+(slot/recentColumns)*RecentRow;
                 layout(row,{x,y,x+span-Gap,y+RecentRow-2});
             }
+        }else if(row.id==L"search"&&DesktopGrid()&&width>=740){
+            auto half=std::min(340.f,(width-320.f)*.5f);
+            layout(row,{width*.5f-half,10,width*.5f+half,50});
         }else if(row.id==L"search")layout(row,{Inset,18,right-106,50});
-        else if(row.id==L"apps-search-submit")layout(row,{right-101,18,right,50});
+        else if(row.id==L"apps-search-submit"&&DesktopGrid()&&width>=740){
+            float x=width*.5f+std::min(340.f,(width-320.f)*.5f)+8;
+            layout(row,{x,10,x+101,50});
+        }else if(row.id==L"apps-search-submit")layout(row,{right-101,18,right,50});
         else if(row.id==L"apps-view")layout(row,{right-84,titleY,right,titleY+30});
         else if(row.id==L"apps-display")layout(row,{right-188,titleY,right-88,titleY+30});
         else if(row.id==L"apps-index"&&width>=388)layout(row,{right-267,titleY,right-192,titleY+30});
@@ -166,7 +203,7 @@ inline void NativePopup::ScrollApps(int requestedRow,bool child,float fraction)
     auto &shownFraction=appsScrollFraction[child];
     if((next==current&&fraction==shownFraction)||appsDropPending)return;
     auto now=GetTickCount64();
-    if(next!=current&&pending>=0&&now-appsRequestedAt<ScrollPageBudget)return;
+    if(pending>=0&&now-appsRequestedAt<ScrollPageBudget)return;
     auto request=std::find_if(rows.begin(),rows.end(),[&](auto const &row){
         return row.id==(child?L"apps-folder-scroll":L"apps-scroll");
     });
@@ -195,7 +232,8 @@ inline void NativePopup::ScrollApps(int requestedRow,bool child,float fraction)
         ReleaseAppsShifts();
         BuildAppsPreview(AppsDropAt(appsDragPoint.x,appsDragPoint.y));
     }
-    if(needsPage)RequestAppearanceIcons();
+    if(needsPage||!fraction)RequestAppearanceIcons();
+    ScheduleLauncherIcons();
     Draw();
 }
 
@@ -497,17 +535,17 @@ inline void NativePopup::PaintAppsIcon(NativePaint &p,PopupRow const &row,D2D1_R
         }
         return;
     }
-    auto scheme=HonorScheme(app.model.preferences);
-    app.honor.Scheme(scheme);
-    auto identity=resolvedExecutables.find(row.id);
-    if(identity!=resolvedExecutables.end()){
-        auto asset=HonorSelectedAppFile(HonorApplicationPath(identity->second),scheme);
-        if(app.honor.Draw(app.graphics,p.c,asset,bounds,ink.r>.5f,true))return;
+    // Transparent margins inherit the live tint, including during a fade.
+    auto glyph=HonorIconGlyph(HonorIconFrame(bounds));
+    if(!appearanceIcons.Draw(p.c,row.id,glyph,p.Color(ink),true)){
+        auto identity=resolvedExecutables.find(row.id);
+        if(identity!=resolvedExecutables.end()){
+            auto scheme=HonorScheme(app.model.preferences);
+            auto asset=HonorSelectedAppFile(HonorApplicationPath(identity->second),scheme);
+            if(app.honor.Draw(app.graphics,p.c,asset,glyph,ink.r>.5f,false))return;
+        }
+        if(!row.label.empty())p.Text(row.label.substr(0,1),glyph,NativePanelType::Title,ink,600,DWRITE_TEXT_ALIGNMENT_CENTER);
     }
-    auto frame=HonorIconFrame(bounds);
-    app.honor.DrawPlate(app.graphics,p.c,frame,scheme);
-    auto glyph=HonorIconGlyph(frame);
-    if(!appearanceIcons.Draw(p.c,row.id,glyph,p.Color(ink),true))p.Icon(L"apps",glyph,ink);
 }
 
 inline void NativePopup::PaintAppsTile(NativePaint &p,int index,D2D1_RECT_F b,bool decoration)
@@ -521,14 +559,15 @@ inline void NativePopup::PaintAppsTile(NativePaint &p,int index,D2D1_RECT_F b,bo
     if(decoration)NativeFileSelection::Paint(p.c,b,NativeFileSelection::Radius,selected,materialPreview&&index==hover,
                                              !appsGroupDragging&&index==focus);
     auto ink=row.enabled?t.Ink():t.MaterialMuted();
-    bool list=Str(Data(),L"appsMode")==L"list"&&!IsChild(row);
+    bool list=(row.id.starts_with(L"app:recent-grid:")&&!VerticalRecent())||(Str(Data(),L"appsMode")==L"list"&&!IsChild(row));
     if(list){
         float y=(b.top+b.bottom-24)/2;
         PaintAppsIcon(p,row,{b.left+10,y,b.left+34,y+24},Bool(value,L"folder"),ink,value);
         p.Text(row.label,{b.left+45,b.top,b.right-8,b.bottom},NativePanelType::Body,ink,500,DWRITE_TEXT_ALIGNMENT_LEADING,0,true);
         return;
     }
-    float size=Str(value,L"folderKind")==L"category"?CategoryIconSize:IconSize;
+    float size=Str(value,L"folderKind")==L"category"?CategoryIconSize:Str(Data(),L"appsMode")==L"launcher"?
+        std::clamp(std::min((b.right-b.left)*.55f,b.bottom-b.top-44.f),IconSize,76.f):IconSize;
     auto label=TileLabelBounds(b,size);
     auto text=p.CardTextLayout(row.label,label,NativePanelType::Caption,500,DWRITE_TEXT_ALIGNMENT_CENTER,0,true,2,true);
     float inkTop=0,inkHeight=0;
@@ -541,6 +580,11 @@ inline void NativePopup::PaintAppsTile(NativePaint &p,int index,D2D1_RECT_F b,bo
     }
     float x=(b.left+b.right-size)/2,iconTop=TileContentTop(b,size,inkHeight);
     PaintAppsIcon(p,row,{x,iconTop,x+size,iconTop+size},Bool(value,L"folder"),ink,value);
+    if(Bool(value,L"gridRecent")&&!row.id.starts_with(L"app:recent-grid:")){
+        float cx=(b.left+b.right)*.5f;
+        p.Fill({x+size-9,iconTop-2,x+size+3,iconTop+10},t.Accent(),6);
+        if(iconTop-b.top>=19)p.Text(Ui(L"最近使用",L"Recent"),{cx-43,iconTop-20,cx+43,iconTop-3},NativePanelType::Caption,t.MaterialMuted(),500,DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
     if(row.active&&Str(Data(),L"appsView")==L"edit")p.Icon(L"check",{b.right-17,b.top+3,b.right-5,b.top+15},t.Accent());
     if(text)p.c->DrawTextLayout({label.left,iconTop+size+TileIconGap-inkTop},text.get(),p.Color(ink),D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
@@ -561,7 +605,7 @@ inline void NativePopup::PaintAppsGrid(NativePaint &p,bool child)
     int count=0;
     for(int i=0;i<static_cast<int>(rows.size());++i){
         auto const &row=rows[i];
-        if(!IsTile(row)||row.offscreen||IsChild(row)!=child)continue;
+        if(!IsTile(row)||row.offscreen||IsChild(row)!=child||row.id.starts_with(L"app:recent-grid:"))continue;
         ++count;
         if(appsGroupDragging&&i==pressedTray)continue;
         auto moved=motion.destinations.find(i);
@@ -574,6 +618,22 @@ inline void NativePopup::PaintAppsGrid(NativePaint &p,bool child)
         p.Text(Ui(L"文件夹为空",L"Empty folder"),grid.viewport,NativePanelType::Body,p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
     p.c->PopAxisAlignedClip();
     PaintAppsScrollbar(p,child);
+    if(!child&&Str(Data(),L"appsMode")==L"launcher"){
+        auto r=grid.viewport;
+        float x=r.right+20;
+        if(VerticalRecent()){
+            x=Inset;r.top=r.bottom+8;
+            p.Line(x,r.top,width-Inset,r.top,p.theme.Edge(),1);
+        }else p.Line(x,r.top,x,r.bottom,p.theme.Edge(),1);
+        p.Text(Ui(L"最近使用",L"Recent"),{x+8,r.top,width-Inset,r.top+25},NativePanelType::Body,p.theme.Ink(),600,DWRITE_TEXT_ALIGNMENT_LEADING);
+        int shown=0;
+        for(int i=0;i<static_cast<int>(rows.size());i++){
+            auto const &row=rows[i];
+            if(row.offscreen||!row.id.starts_with(L"app:recent-grid:"))continue;
+            PaintAppsTile(p,i,row.rect,true);++shown;
+        }
+        if(!shown)p.Text(Ui(L"暂无记录",L"No recent apps"),{x+8,r.top+35,width-Inset,r.top+70},NativePanelType::Caption,p.theme.MaterialMuted(),400,DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
 }
 
 inline void NativePopup::PaintAppsFolder(ID2D1DeviceContext *canvas)
@@ -612,11 +672,23 @@ inline void NativePopup::PaintAppsPanel(ID2D1DeviceContext *canvas)
     if(view==L"search"){PaintAppsSearch(canvas);return;}
     PaintPanelSurface(canvas);
     NativePaint p(canvas,app.graphics,dark);auto &t=p.theme;
+    if(width>=1000)p.Icon(L"x",{width-39,19,width-22,36},t.Ink());
+    if(width>=840&&view==L"favorites")p.Text(L"布局调整",{width-345,54,width-235,84},NativePanelType::Body,t.Ink(),500,DWRITE_TEXT_ALIGNMENT_CENTER);
     auto title=Str(data,L"appsTitle");
     if(title.empty())title=view==L"all"?Ui(L"全部应用",L"All apps"):Ui(L"已固定",L"Pinned");
     float titleLeft=view==L"edit"?Inset+69:Inset+3;
-    p.Text(title,{titleLeft,54,width-214,84},NativePanelType::Title,t.Ink(),600);
-    p.Line(Inset,height-Footer,width-Inset,height-Footer,t.Edge(),.6f);
+    bool slider=GridSliderVisible();
+    p.Text(title,{titleLeft,54,slider?119.f:width-214,84},NativePanelType::Title,t.Ink(),600);
+    if(slider){
+        float a=GridTrackLeft(),b=GridTrackRight(),x=a+(b-a)*gridTransparency*.01f;
+        p.Text(Ui(L"背景透明度",L"Transparency"),{120,54,a-8,84},NativePanelType::Caption,t.Ink(),500,DWRITE_TEXT_ALIGNMENT_CENTER);
+        p.Fill({a,67,b,71},t.MaterialMuted(),2);
+        if(x>a)p.Fill({a,67,x,71},t.Accent(),2);
+        p.Fill({x-7,62,x+7,76},t.Ink(),7);
+        p.Fill({x-4,65,x+4,73},t.Accent(),4);
+        p.Text(std::to_wstring(gridTransparency)+L"%",{b+9,54,b+48,84},NativePanelType::Caption,t.Ink(),500,DWRITE_TEXT_ALIGNMENT_CENTER);
+    }
+    if(!dockFooter)p.Line(Inset,height-Footer,width-Inset,height-Footer,t.Edge(),.6f);
     auto recent=std::find_if(rows.begin(),rows.end(),[](auto const &row){return IsRecent(row)&&!row.offscreen;});
     if(recent!=rows.end())
         p.Text(Ui(L"最近使用",L"Recent"),{Inset+3,recent->rect.top-RecentHeading,width-Inset,recent->rect.top},NativePanelType::Title,t.Ink(),600);
@@ -631,12 +703,12 @@ inline void NativePopup::PaintAppsPanel(ID2D1DeviceContext *canvas)
         }
         auto region=InteractionRegion(i);
         bool search=row.id==L"search",field=row.id==L"folder-name";
-        if(search||field)PaintEdit(p,row);
+        if(field)PaintEdit(p,row);
         if(row.id==L"apps-folder-save"){p.Fill(b,t.Accent(),NativeMetrics::ControlRadius);ink=t.OnAccent();}
         if(!search&&!field)p.Interaction(region,false,materialPreview&&i==hover,i==focus);
         if(PaintFooterIcon(p,row,ink))continue;
         if(row.id==L"apps-display"){
-            p.Text(row.label,{b.left+6,b.top,b.right-23,b.bottom},NativePanelType::Body,ink,500,DWRITE_TEXT_ALIGNMENT_CENTER);
+            p.Text(L"布局调整",{b.left+6,b.top,b.right-23,b.bottom},NativePanelType::Body,ink,500,DWRITE_TEXT_ALIGNMENT_CENTER);
             float y=(b.top+b.bottom-14)/2;
             p.Icon(L"chevron-down",{b.right-19,y,b.right-5,y+14},t.MaterialMuted());
             continue;
@@ -649,8 +721,7 @@ inline void NativePopup::PaintAppsPanel(ID2D1DeviceContext *canvas)
             continue;
         }
         if(search){
-            p.Icon(L"search",{b.left+8,b.top+7,b.left+26,b.top+25},t.MaterialMuted());
-            if(!hwnd)p.Text(row.label,{b.left+34,b.top,b.right-8,b.bottom},NativePanelType::Body,t.MaterialMuted());
+            PaintCardSearch(p,row);
         }else if(field){
             p.Text(row.label,{b.left+8,b.top+1,b.right-8,b.top+23},NativePanelType::Caption,t.MaterialMuted());
             if(!hwnd)p.Text(Str(data,L"favoriteFolderName"),{b.left+8,b.top+25,b.right-8,b.bottom-3},NativePanelType::Body,t.Ink());

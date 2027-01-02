@@ -71,7 +71,7 @@ inline bool PaintFooterIcon(NativePaint &p,PopupRow const &row,D2D1_COLOR_F ink)
 {
     if(row.id!=L"apps-power"&&!IsShortcut(row))return false;
     auto b=row.rect;
-    float size=std::min(20.f,b.right-b.left);
+    float size=std::min(std::clamp((b.bottom-b.top)*.56f,20.f,24.f),b.right-b.left);
     float left=(b.left+b.right-size)/2,top=(b.top+b.bottom-size)/2;
     p.Icon(row.id==L"apps-power"?L"power":row.id.substr(ShortcutPrefix.size()),
         {left,top,left+size,top+size},ink);
@@ -85,11 +85,12 @@ struct Scrollbar {
 struct Grid {
     D2D1_RECT_F viewport{};
     int columns=1, bands=1;
+    float pitch=RowStep;
     float CellWidth()const {return std::max(1.f,(viewport.right-viewport.left-(columns-1)*Gap)/columns);}
     D2D1_RECT_F Slot(int index)const {
         float step=CellWidth()+Gap;
-        float x=viewport.left+(index%columns)*step,y=viewport.top+(index/columns)*RowStep;
-        return {x,y,x+CellWidth(),y+TileHeight};
+        float x=viewport.left+(index%columns)*step,y=viewport.top+(index/columns)*pitch;
+        return {x,y,x+CellWidth(),y+pitch-Gap};
     }
 };
 inline constexpr float CategoryIconSize=52.f, ListStep=42.f, LetterStep=26.f;

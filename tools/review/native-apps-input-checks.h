@@ -36,7 +36,7 @@ inline int CheckAppsInputs(App &app,std::function<void(char const*)> trace=[](au
     }
     WNDCLASSW type{};type.hInstance=GetModuleHandleW(nullptr);type.lpfnWndProc=NativePopup::Proc;type.lpszClassName=L"MagicOwnedPopupInputFixture";RegisterClassW(&type);
     trace("hidden input cycles");for(int cycle=0;cycle<20;cycle++){
-        NativePopup panel(app);panel.kind=L"@magic/apps-menu";panel.token=L"input-fixture";panel.width=760;panel.height=510;panel.dpi=cycle%2?192.f:96.f;
+        NativePopup panel(app);panel.kind=L"@magic/apps-menu";panel.token=L"input-fixture";panel.width=760;panel.height=510;panel.gridLayout=(cycle/2)%2;panel.dpi=cycle%2?192.f:96.f;
         panel.hwnd=CreateWindowExW(panel.HostStyle(),type.lpszClassName,L"Magic owned apps input fixture",WS_POPUP|WS_CLIPCHILDREN,-30000,-30000,1520,1020,nullptr,nullptr,type.hInstance,&panel);
         if(!panel.hwnd)throw_last_error();panel.visible=true;panel.opening=true;panel.popupRoot=app.graphics.compositor.CreateContainerVisual();
         panel.visual=app.graphics.compositor.CreateSpriteVisual();panel.popupRoot.Children().InsertAtTop(panel.visual);
@@ -96,9 +96,14 @@ inline int CheckAppsInputs(App &app,std::function<void(char const*)> trace=[](au
         panel.Update(update);expect(IsWindowVisible(edit)&&IsWindowVisible(host),"Pinned view lost its permanent search");
         update=JsonObject::Parse(update.Stringify());update.GetNamedObject(L"data").Insert(L"appsView",Text(L"all"));panel.Update(update);
         expect(IsWindowVisible(edit)&&GetWindowTextLengthW(edit)==0,"All apps lost or failed to reset its search input");
+        expect(!NativeStartSearchCard::SubmitKey(WM_KEYDOWN,VK_RETURN,true),"IME composition submitted a search");
+        expect(NativeStartSearchCard::SubmitKey(WM_KEYDOWN,VK_RETURN,false),"Search Enter was ignored");
+        expect(SendMessageW(edit,WM_KEYDOWN,VK_RETURN,1L<<30)==0,"Held Enter was not consumed");
         RECT rect{},field{};GetWindowRect(edit,&rect);GetWindowRect(host,&field);
         auto row=std::find_if(panel.rows.begin(),panel.rows.end(),[](auto const&r){return r.id==L"search";});
-        POINT origin{std::lround((row->rect.left+34)*panel.dpi/96),std::lround((row->rect.top+4)*panel.dpi/96)};ClientToScreen(panel.hwnd,&origin);
+        // Fullscreen uses the card icon margin and field gap. Classic retains its original inset.
+        float textInset=panel.gridLayout?28.f+.42f*(row->rect.bottom-row->rect.top):34.f;
+        POINT origin{std::lround((row->rect.left+textInset)*panel.dpi/96),std::lround((row->rect.top+4)*panel.dpi/96)};ClientToScreen(panel.hwnd,&origin);
         expect(field.left==origin.x&&field.top==origin.y&&rect.left==field.left&&
             std::abs((rect.top+rect.bottom)-(field.top+field.bottom))<=2,"Search line is not centered in its visible row");
         COLORREF key{};DWORD attributes{};

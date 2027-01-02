@@ -472,7 +472,8 @@ struct NativeBar : NativePopup
     bool SuppressFullscreen(bool pointerSample=false);
     void RetractDock(bool temporaryTaskbar=false);
     bool KeepsVisible() const {
-        return Str(settings,L"hideMode")==L"Never" || (dock&&monitorDockPinned);
+        return Str(settings,L"hideMode")==L"Never" || (dock&&(monitorDockPinned||
+            (hwnd&&app.popup&&app.popup->hwnd&&GetPropW(app.popup->hwnd,L"Magic.GridDock")==hwnd)));
     }
     void SetGridSuppressed(bool value);
     std::set<long long> attentionWindows;
@@ -2393,6 +2394,9 @@ inline bool NativeBar::HeldForWindowsStart() const {
 }
 inline bool NativeBar::SuppressFullscreen(bool pointerSample){
     if(dock&&taskbarSuppressed)return true;
+    if(dock&&hwnd&&GetWindow(hwnd,GW_OWNER)&&GetPropW(GetWindow(hwnd,GW_OWNER),L"Magic.GridDock")==hwnd){
+        fullscreenSuppressed=false;return false;
+    }
     if(!dock||HeldForWindowsStart())return false;
     auto now=NativeInteractionMotion::DockHoverNow();
     auto foreground=GetForegroundWindow();

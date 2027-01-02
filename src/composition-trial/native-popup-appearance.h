@@ -33,7 +33,7 @@ inline void NativePopup::LayoutPreview70()
     if(kind==L"@magic/keyboard-selector")return;
     float left=18,right=width-18,y=58;
     auto set=[&](PopupRow &r,D2D1_RECT_F b){r.rect=b;r.offscreen=false;};
-    if(kind==L"@magic/apps-menu"){LayoutAppsPanel();RestoreStartIcons();}
+    if(kind==L"@magic/apps-menu"){LayoutAppsPanel();RestoreStartIcons();ScheduleLauncherIcons();}
     else if(AiWeb()){LayoutAiWeb();}
     else if(FunctionalPanel()){LayoutFunctionalPanel();}
     else if(kind==L"@magic/calendar-popup"){PlaceCalendarInputs();
@@ -126,8 +126,8 @@ inline void NativePopup::LayoutPreview70()
         auto slot=EditSlot(row);
         bool search=kind==L"@magic/apps-menu"&&row.id==L"search";
         bool title=kind==L"@magic/apps-menu"&&row.id==L"apps-folder-title";
-        float left=slot.left+(title?5:search?34:8);
-        float right=slot.right-(title?5:row.control==L"password"?36:8);
+        float left=slot.left+(title?5:search?(DesktopGrid()?NativeStartSearchCard::Layout(slot.right-slot.left,slot.bottom-slot.top).field.left:34.f):8);
+        float right=slot.right-(title?5:search?16:row.control==L"password"?36:8);
         bool show=!opening&&!dismissing&&!resizeInputsBlocked&&EditInView(row);
         auto px=[&](float dip){return static_cast<int>(std::lround(dip*dpi/96));};
         int x=px(contentX+left),y=px(contentY+slot.top+4);
@@ -136,6 +136,7 @@ inline void NativePopup::LayoutPreview70()
     }
 }
 inline void NativePopup::PaintPanelSurface(ID2D1DeviceContext *c){
+    if(DesktopGrid())return;
     if(resizePainting)return;NativePaint p(c,app.graphics,dark);auto bounds=MaterialBounds();float radius=MaterialRadius();
     if(!NativeLowPower(app.model))p.PanelShadow(bounds,radius);
     p.Material(bounds,MaterialTier(),Glass(),radius);
@@ -363,6 +364,8 @@ inline void NativePopup::LoadAppearanceIcon(JsonObject const &row,std::wstring c
     bool compactIcon=key.starts_with(L"apps-folder-icon:")||key.starts_with(L"apps-recent:");
     float size=compactIcon?22.f:NativeAppsPanel::IconSize;
     UINT edge=retain||compactIcon?static_cast<UINT>(std::clamp(std::ceil(size*dpi/96.f)+2,32.f,256.f)):256;
+    if(kind==L"@magic/apps-menu"&&!compactIcon&&!retain)
+        edge=static_cast<UINT>(std::clamp(std::ceil(76.f*dpi/96.f)+2,48.f,128.f));
     bool glyph=Bool(row,L"glyph");
     appearanceIcons.Load(app.graphics,key,png,glyph,edge,kind==L"@magic/system-tray");
     if(retain&&!glyph)if(auto item=appearanceIcons.values.find(key);item!=appearanceIcons.values.end())
@@ -372,6 +375,13 @@ inline void NativePopup::LoadAppearanceIcon(JsonObject const &row,std::wstring c
 inline void NativePopup::RestoreStartIcons()
 {
     auto data=Data();
+    if(Str(data,L"appsMode")==L"launcher"){
+        int first=static_cast<int>(Num(data,L"appsStart"));
+        if(first!=launcherIconStart){
+            launcherIconStart=first;
+            ++appearanceIconGeneration;iconRequests.clear();pendingAppearanceIcons.clear();appearanceIconRetries.Clear();
+        }
+    }else launcherIconStart=-1;
     startIconRows.clear();
     if(Str(data,L"appsView")==L"favorites"&&Num(data,L"appsStart")==0&&scroll==0&&Str(data,L"appsFolderId").empty()){
         for(auto const &r:rows)
@@ -446,6 +456,18 @@ inline void NativePopup::RequestAppearanceIcons()
         }
         return keys.Size()<8;
     });
+    // Fill spare batch slots with just the next row, after all visible icons.
+    if(kind==L"@magic/apps-menu"&&Str(Data(),L"appsMode")==L"launcher"&&keys.Size()<8){
+        int last=-1;
+        for(int i=0;i<int(rows.size());++i)
+            if(!rows[i].offscreen&&NativeAppsPanel::IsTile(rows[i]))last=i;
+        int ahead=0;
+        for(int i=last+1;last>=0&&i<int(rows.size())&&ahead<appsRootGrid.columns&&keys.Size()<8;++i){
+            auto const &r=rows[i];
+            if(!NativeAppsPanel::IsTile(r)||!offered.contains(r.id))continue;
+            ++ahead;queue(r.id);
+        }
+    }
     if(!keys.Size())return;JsonObject request;Put(request,L"op",std::wstring(L"popup-icons"));Put(request,L"token",token);request.Insert(L"keys",keys);
     auto owner=life;
     app.Request(request,[owner,epoch=appearanceIconEpoch,generation=appearanceIconGeneration,requested=std::move(requested)](JsonObject const &reply){
@@ -456,9 +478,12 @@ inline void NativePopup::RequestAppearanceIcons()
             return current!=popup->imageSources.end()&&current->second==source;
         };
         if(!Bool(reply,L"ok")){
+            bool again=false;
             for(auto const &[key,source]:requested)if(matches(key,source)){
                 popup->iconRequests.erase(key);popup->pendingAppearanceIcons.erase(key);
+                if(popup->kind==L"@magic/apps-menu"&&popup->appearanceIconRetries.Allow(key))again=true;
             }
+            if(again)popup->RequestAppearanceIcons();
             return;
         }
         auto rows=popup->Data().GetNamedArray(L"rows");
@@ -479,7 +504,7 @@ inline void NativePopup::RequestAppearanceIcons()
                     if(row)break;
                 }
             }
-            if(!row)continue;
+            if(!row){popup->iconRequests.erase(key);popup->pendingAppearanceIcons.erase(key);continue;}
             auto executable=Str(item,L"iconExecutable"),png=Str(item,L"png");
             if(!executable.empty()&&executable.size()<=32768&&popup->resolvedExecutables[key]!=executable){
                 popup->resolvedExecutables[key]=executable;changed=true;
@@ -493,6 +518,8 @@ inline void NativePopup::RequestAppearanceIcons()
             popup->pendingAppearanceIcons.erase(key);
             if(!png.empty()&&!popup->appearanceIcons.values.contains(key)){
                 popup->LoadAppearanceIcon(row,key,png);changed=true;
+                // Success is no longer in flight. LRU eviction must permit re-request.
+                if(popup->appearanceIcons.values.contains(key))popup->iconRequests.erase(key);
             }
         }
         if(changed)popup->Draw();
