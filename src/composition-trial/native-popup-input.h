@@ -149,14 +149,48 @@ inline LRESULT CALLBACK NativePopup::InputHostProc(HWND window,UINT message,WPAR
 }
 inline LRESULT CALLBACK NativePopup::InputEditProc(HWND edit,UINT message,WPARAM w,LPARAM l,UINT_PTR,DWORD_PTR data){
     auto self=reinterpret_cast<NativePopup*>(data);
+    if(self->kind==L"@magic/apps-menu"&&self->edits.contains(L"search")&&self->edits.at(L"search")==edit){
+        if(message==WM_CHAR&&(w==VK_RETURN||w==VK_ESCAPE||w==VK_TAB))return 0;
+        if(message==WM_KEYDOWN&&!self->composingInputs.contains(edit)){
+            if(NativeStartSearchCard::SubmitKey(message,w,false)&&(l&(1L<<30)))return 0;
+            if((w==VK_DOWN||w==VK_UP||w==VK_RETURN)&&Str(self->Data(),L"appsView")==L"search"){
+                std::vector<int> choices;
+                int selected=0;
+                for(int i=0;i<int(self->rows.size());++i){
+                    auto const &r=self->rows[i];
+                    if(!r.enabled||!r.id.starts_with(L"search-result:"))continue;
+                    choices.push_back(i);
+                    if(r.id==self->searchChoice)selected=int(choices.size());
+                }
+                if(w==VK_RETURN&&selected){
+                    self->Command(self->rows[choices[selected-1]],-1,int(NativeAppsPanel::ContextAction::Open));
+                    return 0;
+                }
+                if(w!=VK_RETURN){
+                    selected=std::clamp(selected+(w==VK_DOWN?1:-1),0,int(choices.size()));
+                    self->searchChoice=selected?self->rows[choices[selected-1]].id:L"";
+                    int bands=std::max(1,int(self->appearanceView/NativeAppsPanel::SearchBand));
+                    int first=std::max(0,selected-bands),last=std::max(0,selected-1);
+                    self->ScrollApps(std::clamp(self->scroll,first,last),false,0);
+                    self->Draw();
+                    if(selected)self->Command(self->rows[choices[selected-1]]);
+                    return 0;
+                }
+            }
+        }
+    }
     if(self->CalendarEditMessage(edit,message,w,l))return 0;
     if(self->QuietEditMessage(edit,message,w))return 0;
-    if(message==WM_IME_STARTCOMPOSITION)self->composingInputs.insert(edit);
+    if(message==WM_IME_STARTCOMPOSITION){
+        self->composingInputs.insert(edit);
+        if(self->kind==L"@magic/apps-menu"&&self->visible)self->Draw();
+    }
     if(message==WM_IME_ENDCOMPOSITION){
         self->composingInputs.erase(edit);
         if(self->MusicView())self->ScheduleMusicSave();
         auto search=self->edits.find(self->LocalPicker()?L"picker-search":L"search");
         if((self->kind==L"@magic/apps-menu"||self->LocalPicker())&&search!=self->edits.end()&&search->second==edit){
+            if(self->kind==L"@magic/apps-menu"&&self->visible)self->Draw();
             self->changedEdit=edit;
             SetTimer(self->hwnd,83,120,nullptr);
         }

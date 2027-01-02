@@ -6,6 +6,7 @@
 // Geometry and query bounds only: no index, timers, network or stored history.
 namespace NativeStartSearchCard {
 inline constexpr std::wstring_view Type=L"system.start-search";
+inline constexpr wchar_t Hint[]=L"搜索本机，按 Enter 搜网页";
 inline constexpr int QueryLimit=1024;
 inline bool Size(int columns,int rows){return columns>=3&&columns<=6&&rows==1;}
 struct Layout {

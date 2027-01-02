@@ -289,6 +289,7 @@ internal sealed partial class NativeSystemUiSession : IDisposable
         if(!projectionOnly){notificationWindows.Observe(presentation.State.Snapshot);
             var state=presentation.State;
             ObserveTaskbarPrompt(state.Snapshot);
+            ObserveGridFocus(state.Snapshot);
             externalMemory?.Observe(state.Snapshot,state.SystemSample,state.Providers.GetValueOrDefault("media"));
             if(presentation.State.Providers.TryGetValue("wifi",out var wifiStatus))networkPortal.Observe(wifiStatus);
             ProjectJumpLists(projected);extensions.Configure(projected);}

@@ -53,6 +53,17 @@ inline void NativeLayerPosition(HWND positioned,int x,int y,int w,int h,UINT fla
     std::reverse(overlays.begin(),overlays.end());
     if(overlay&&std::find(overlays.begin(),overlays.end(),positioned)==overlays.end())overlays.push_back(positioned);
     if(!overlay)overlays.insert(overlays.begin(),positioned);
+    // The shell bar uses its own window class, not the popup class.
+    for(HWND panel:windows.overlays){
+        HWND dock=static_cast<HWND>(GetPropW(panel,L"Magic.GridDock"));
+        DWORD owner=0;
+        if(!dock||!IsWindowVisible(dock)||!GetWindowThreadProcessId(dock,&owner)||owner!=GetCurrentProcessId())continue;
+        auto d=std::find(overlays.begin(),overlays.end(),dock);
+        auto g=std::find(overlays.begin(),overlays.end(),panel);
+        if(d==overlays.end())overlays.insert(g+1,dock);
+        else if(d<g)std::rotate(d,d+1,g+1);
+        break;
+    }
     for(HWND transition:windows.transitions){
         if(IsWindowVisible(transition)&&NativeTransitionOwned(transition))overlays.push_back(transition);
     }

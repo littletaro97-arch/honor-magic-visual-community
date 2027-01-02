@@ -374,7 +374,7 @@ struct Preview70Icons
         Erase(key);
         while(!values.empty()&&(values.size()>=128||bytes+icon.bytes>8*1024*1024)){
             auto old=std::min_element(values.begin(),values.end(),[](auto const &a,auto const &b){return a.second.age<b.second.age;});
-            Erase(old->first);
+            auto expired=old->first;Erase(expired);
         }
         icon.age=++age;
         bytes+=icon.bytes;values.emplace(key,std::move(icon));if(glyph)glyphs.insert(key);

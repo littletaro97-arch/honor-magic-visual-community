@@ -1,5 +1,6 @@
 #pragma once
 #include "start-icon-policy.h"
+#include "native-start-search-layout.h"
 #include "native-user-avatar.h"
 #include "native-input-chrome.h"
 #include "native-file-selection-paint.h"
@@ -92,6 +93,7 @@ struct NativePopup
     void ResetTrayDrag();
     void FinishTrayFeedback();
     bool DeferTrayUpdate(JsonObject const&);
+    int launcherIconStart=-1;
     Preview70Icons appearanceIcons;
     NativeTooltipLayout tooltipLayout;
     std::set<std::wstring> iconRequests,pendingAppearanceIcons;
@@ -100,6 +102,28 @@ struct NativePopup
     std::map<std::wstring,std::wstring> imageSources,resolvedExecutables;
     std::set<std::wstring> startIconRows;
     void RequestAppearanceIcons();
+    static constexpr UINT_PTR LauncherRetryTimer=0x6132;
+    unsigned launcherRetries=0;
+    void ScheduleLauncherIcons(){
+        if(hwnd&&visible&&!dismissing&&kind==L"@magic/apps-menu"&&Str(Data(),L"appsMode")==L"launcher"){
+            launcherRetries=0;
+            SetTimer(hwnd,LauncherRetryTimer,320,nullptr);
+        }
+    }
+    void RetryLauncherIcons(){
+        KillTimer(hwnd,LauncherRetryTimer);
+        if(!visible||dismissing||kind!=L"@magic/apps-menu"||Str(Data(),L"appsMode")!=L"launcher")return;
+        bool missing=false;
+        for(auto const &r:rows){
+            if(r.offscreen||!NativeAppsPanel::IsTile(r)||!imageSources.contains(r.id)||appearanceIcons.values.contains(r.id))continue;
+            missing=true;
+            iconRequests.erase(r.id);
+            pendingAppearanceIcons.erase(r.id);
+        }
+        if(!missing)return;
+        RequestAppearanceIcons();
+        if(++launcherRetries<4)SetTimer(hwnd,LauncherRetryTimer,350*launcherRetries,nullptr);
+    }
     void AppearanceIconsReady();
     std::wstring CalendarHeadingText()const{
         if(yearMode)return std::to_wstring(year)+Ui(L"年",L"");
@@ -169,12 +193,164 @@ struct NativePopup
     bool DesktopContext()const{return packet&&LocalContext()&&Str(Data(),L"menuStyle")==L"desktop";}
     bool AnimatedContext()const{return packet&&LocalContext()&&(Str(Data(),L"menuStyle")==L"desktop"||Str(Data(),L"menuStyle")==L"toolbar");}
     bool contextChild=false,contextFlipped=false;float2 contextOrigin{};
+    DWORD gridLayout=1;
+    bool gridSwitching=false,gridGame=false;
+    bool VerticalRecent()const{return gridLayout==2&&height>=550&&width>=640;}
+    bool layoutOpen=false,layoutPressed=false,dockFooter=false;
+    int layoutHover=-1;
+    float AlignDockFooter();
+    float LayoutRight()const{return width-(Str(Data(),L"appsView")==L"favorites"?235.f:108.f);}
+    void ChooseGridLayout(){
+        layoutOpen=!layoutOpen;layoutHover=-1;Draw();
+    }
+    void PaintLayoutChoices(ID2D1DeviceContext *c){
+        NativePaint p(c,app.graphics,dark);auto &t=p.theme;
+        float r=LayoutRight(),x=r-174;
+        p.Fill({x-1,87,r+1,215},t.Edge(),12);
+        p.Fill({x,88,r,214},D2D1::ColorF(dark?0x242b38:0xf6faff),11);
+        const wchar_t *titles[]={L"经典设计",L"全屏 · 左右布局",L"全屏 · 上下布局"};
+        for(int i=0;i<3;++i){
+            float y=94.f+i*38;
+            if(i==layoutHover)p.Fill({x+5,y,r-5,y+38},D2D1::ColorF(0x409eff,.18f),7);
+            if(gridLayout==DWORD(i))p.Fill({x+14,y+15,x+22,y+23},t.Accent(),4);
+            p.Text(titles[i],{x+24,y,r-6,y+38},NativePanelType::Body,t.Ink(),500,DWRITE_TEXT_ALIGNMENT_CENTER);
+        }
+    }
+    void ApplyGridLayout(DWORD choice){
+        layoutOpen=false;
+        if(choice==gridLayout){Draw();return;}
+        gridLayout=choice;
+        RegSetKeyValueW(HKEY_CURRENT_USER,GridKey,L"Layout",REG_DWORD,&gridLayout,sizeof(gridLayout));
+        gridSwitching=true;
+        JsonObject update;Put(update,L"token",token);update.Insert(L"data",Data());
+        Update(update);gridSwitching=false;
+    }
+    bool DesktopGrid()const{return kind==L"@magic/apps-menu"&&gridLayout!=0&&Bool(Data(),L"fullscreen",true);}
+    void PresentLauncherDock();
+    DWORD gridTransparency=16;
+    bool gridSliding=false;
+    static constexpr wchar_t GridKey[]=L"Software\\MagicCommunity\\DesktopGrid";
+    bool GridSliderVisible()const{
+        if(!DesktopGrid()||width<560||GridTrackRight()<GridTrackLeft()+76)return false;
+        auto view=Str(Data(),L"appsView");
+        return (view==L"all"||view==L"favorites")&&Str(Data(),L"appsFolderId").empty();
+    }
+    float GridTrackLeft()const{return 202.f;}
+    float GridTrackRight()const{
+        const bool indexed=std::any_of(rows.begin(),rows.end(),[](auto const &r){return r.id==L"apps-index"&&!r.offscreen;});
+        return std::min(width-(indexed?345.f:284.f),382.f);
+    }
+    void TintGrid(){
+        if(!shade)return;
+        auto alpha=static_cast<unsigned char>(((100-gridTransparency)*255+50)/100);
+        if(dark)shade.Brush(app.graphics.compositor.CreateColorBrush({alpha,19,32,54}));
+        else shade.Brush(app.graphics.compositor.CreateColorBrush({alpha,211,229,250}));
+    }
+    void EndGridSlide(){
+        if(!std::exchange(gridSliding,false))return;
+        if(GetCapture()==hwnd)ReleaseCapture();
+        RegSetKeyValueW(HKEY_CURRENT_USER,GridKey,L"Transparency",REG_DWORD,&gridTransparency,sizeof(gridTransparency));
+    }
+    bool GridPointer(UINT msg,LPARAM l){
+        if(msg==WM_LBUTTONUP&&std::exchange(layoutPressed,false))return true;
+        if(visible&&!dismissing&&kind==L"@magic/apps-menu"&&!gridSliding&&
+           (msg==WM_LBUTTONDOWN||msg==WM_LBUTTONDBLCLK||msg==WM_MOUSEMOVE||msg==WM_MOUSEWHEEL)){
+            float x=GET_X_LPARAM(l)*96.f/dpi-contentX,y=GET_Y_LPARAM(l)*96.f/dpi-contentY;
+            if(layoutOpen){
+                if(msg==WM_MOUSEWHEEL)return true;
+                float r=LayoutRight();
+                int i=x>=r-174&&x<=r&&y>=94&&y<208?int((y-94)/38):-1;
+                if(msg==WM_MOUSEMOVE){if(i!=layoutHover){layoutHover=i;Draw();}return true;}
+                layoutPressed=true;
+                if(i>=0)ApplyGridLayout(i);else ChooseGridLayout();
+                return true;
+            }
+            if(msg==WM_LBUTTONDOWN&&!AppsFolderOpen()){
+                bool pinned=width>=840&&Str(Data(),L"appsView")==L"favorites"&&Inside({width-345,54,width-235,84},x,y);
+                for(auto const &row:rows)if(row.id==L"apps-display"&&!row.offscreen&&Inside(row.rect,x,y))pinned=true;
+                if(pinned){layoutPressed=true;ChooseGridLayout();return true;}
+            }
+        }
+        if(gridSliding&&(msg==WM_CAPTURECHANGED||msg==WM_CANCELMODE||msg==WM_DPICHANGED)){
+            EndGridSlide();return false;
+        }
+        if(msg!=WM_LBUTTONDOWN&&!(gridSliding&&(msg==WM_MOUSEMOVE||msg==WM_LBUTTONUP)))return false;
+        if(msg==WM_LBUTTONDOWN&&visible&&!dismissing&&kind==L"@magic/apps-menu"){
+            float px=GET_X_LPARAM(l)*96.f/dpi-contentX,py=GET_Y_LPARAM(l)*96.f/dpi-contentY;
+            if(width>=1000&&px>width-47&&py<48){Hide();return true;}
+
+        }
+        if(!visible||dismissing||!GridSliderVisible()){EndGridSlide();return false;}
+        float x=GET_X_LPARAM(l)*96.f/dpi-contentX,y=GET_Y_LPARAM(l)*96.f/dpi-contentY;
+        float left=GridTrackLeft(),right=GridTrackRight();
+        if(msg==WM_LBUTTONDOWN){
+            if(y<54||y>84||x<left-10||x>right+10)return false;
+            SetCapture(hwnd);gridSliding=GetCapture()==hwnd;
+        }
+        auto next=static_cast<DWORD>(std::lround(100*std::clamp((x-left)/(right-left),0.f,1.f)));
+        if(next!=gridTransparency){gridTransparency=next;TintGrid();Draw();}
+        if(msg==WM_LBUTTONUP)EndGridSlide();
+        return true;
+    }
+    ContainerVisual gridDesktop{nullptr};
+    void RestoreGridDesktop() noexcept{
+        EndGridSlide();
+        if(hwnd){
+            auto dock=static_cast<HWND>(RemovePropW(hwnd,L"Magic.GridDock"));
+            if(dock&&GetWindow(dock,GW_OWNER)==hwnd)
+                SetWindowLongPtrW(dock,GWLP_HWNDPARENT,0);
+        }
+        auto layer=gridDesktop;gridDesktop=nullptr;
+        if(layer)try{
+            layer.StopAnimation(L"Opacity");layer.Opacity(1);
+            layer.StopAnimation(L"Scale");layer.Scale({1,1,1});
+        }catch(...){}
+    }
+    void AnimateDesktopGrid(bool closingGrid){
+        auto c=app.graphics.compositor;
+        if(!closingGrid){
+            auto monitor=MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST);
+            for(auto const &w:app.windows){
+                if(!w||!w->hwnd||w->foregroundFolder||!w->pageLayer||
+                   MonitorFromWindow(w->hwnd,MONITOR_DEFAULTTONEAREST)!=monitor)continue;
+                gridDesktop=w->pageLayer;
+                auto size=gridDesktop.Size();
+                gridDesktop.CenterPoint({size.x*.5f,size.y*.5f,0});
+                break;
+            }
+        }
+        auto ease=c.CreateCubicBezierEasingFunction({.23f,.08f},{.32f,1});
+        auto fade=[&](Visual const &layer,float end,int ms){
+            auto a=c.CreateScalarKeyFrameAnimation();
+            a.InsertExpressionKeyFrame(0,L"this.StartingValue");
+            a.InsertKeyFrame(1,end,ease);a.Duration(std::chrono::milliseconds(ms));
+            layer.StartAnimation(L"Opacity",a);
+        };
+        if(shade){if(!closingGrid)shade.Opacity(0);fade(shade,closingGrid?0.f:1.f,closingGrid?190:205);}
+        if(!gridDesktop)return;
+        auto zoom=c.CreateVector3KeyFrameAnimation();
+        zoom.InsertExpressionKeyFrame(0,L"this.StartingValue");
+        float scale=closingGrid?1.f:.974f;
+        zoom.InsertKeyFrame(1,float3{scale,scale,1},ease);
+        zoom.Duration(std::chrono::milliseconds(closingGrid?200:230));
+        gridDesktop.StartAnimation(L"Scale",zoom);
+        fade(gridDesktop,closingGrid?1.f:0.f,closingGrid?195:160);
+        // A retiring popup must never reset a newer launcher's animation.
+        if(closingGrid)gridDesktop=nullptr;
+    }
     bool SpringPanel()const{return LocalPicker()||kind==L"@magic/apps-menu";}
     bool SpringMotionEnabled()const{
         return SpringPanel()&&NativeMotion(app.model);
     }
     RECT SpringHost(RECT panel,RECT work){
-        auto host=SpringMotionEnabled()?NativeInteractionMotion::FluidPanel::Host(panel,work,dpi/96):panel;
+        auto host=panel;
+        if(DesktopGrid()){
+            // The interactive content stays in rcWork; the backdrop spans the display.
+            MONITORINFO display{sizeof(display)};
+            host=GetMonitorInfoW(MonitorFromRect(&work,MONITOR_DEFAULTTONEAREST),&display)?display.rcMonitor:work;
+        }
+        else if(SpringMotionEnabled())host=kind==L"@magic/apps-menu"?
+            NativeInteractionMotion::AppGrid::Host(panel,work):NativeInteractionMotion::FluidPanel::Host(panel,work,dpi/96);
         contentX=(panel.left-host.left)*96/dpi;
         contentY=(panel.top-host.top)*96/dpi;
         return host;
@@ -202,11 +378,14 @@ struct NativePopup
         NativeLayerPosition(hwnd,host.left,host.top,host.right-host.left,host.bottom-host.top,SWP_NOACTIVATE);
         auto size=float2{static_cast<float>(host.right-host.left),static_cast<float>(host.bottom-host.top)};
         for(auto const &layer:{popupRoot,popupScene})if(layer)layer.Size(size);
+        if(DesktopGrid()&&shade)shade.Size(size);
         if(visual)visual.Offset({contentX*dpi/96,contentY*dpi/96,0});
     }
     bool springPresenting=false;
     double openPrepareMs=0,openDrawMs=0,openPresentMs=0;
-    int PanelCloseMs()const{return SpringPanel()?NativeInteractionMotion::FluidPanel::CloseMs:LocalDockPreview()?NativeInteractionMotion::CloseMs:(AnimatedContext()||ToolbarDropdown()||kind==L"@magic/power-menu")?NativeContextMotion::CloseMs:NativeInteractionMotion::CloseMs;}
+    int PanelCloseMs()const{
+        if(DesktopGrid())return NativeInteractionMotion::AppGrid::CloseMs;
+        return SpringPanel()?NativeInteractionMotion::FluidPanel::CloseMs:LocalDockPreview()?NativeInteractionMotion::CloseMs:(AnimatedContext()||ToolbarDropdown()||kind==L"@magic/power-menu")?NativeContextMotion::CloseMs:NativeInteractionMotion::CloseMs;}
     RECT ContentScreenRect()const{RECT rect{};if(hwnd)GetWindowRect(hwnd,&rect);float unit=dpi/96;rect.left+=static_cast<LONG>(trayHostFixed?std::round(contentX*unit):contentX*unit);rect.top+=static_cast<LONG>(trayHostFixed?std::round(contentY*unit):contentY*unit);rect.right=rect.left+static_cast<LONG>(std::ceil(width*unit));rect.bottom=rect.top+static_cast<LONG>(std::ceil(height*unit));return rect;}
     bool trayHostFixed=false;RECT trayHost{};
     void PlaceTrayPanel(RECT panel,RECT work){
@@ -264,8 +443,13 @@ struct NativePopup
             if(hwnd)KillTimer(hwnd,89);
             SetMotionInputs(false);
             const float unit=dpi/96;
-            Motion::Play(app.graphics.compositor,popupRoot,{}, {(contentX+width/2)*unit,(contentY+height)*unit,0},unit,close);
-            if(!close&&(!hwnd||!SetTimer(hwnd,89,Motion::OpenMs+16,nullptr)))ResetPanelMotion();
+            const bool grid=DesktopGrid();
+            if(grid)AnimateDesktopGrid(close);
+            if(grid)NativeInteractionMotion::AppGrid::Play(app.graphics.compositor,popupRoot,
+                {(contentX+width/2)*unit,(contentY+height/2)*unit,0},close);
+            else Motion::Play(app.graphics.compositor,popupRoot,{}, {(contentX+width/2)*unit,(contentY+height)*unit,0},unit,close);
+            const int duration=grid?NativeInteractionMotion::AppGrid::OpenMs:Motion::OpenMs;
+            if(!close&&(!hwnd||!SetTimer(hwnd,89,duration+16,nullptr)))ResetPanelMotion();
             return;
         }
         if(AnimatedContext()){
@@ -619,6 +803,19 @@ struct NativePopup
     bool UpdateAppearanceIconSource(JsonObject const &row,std::wstring const &key);
     void LoadAppearanceIcon(JsonObject const &row,std::wstring const &key,std::wstring const &png);
     void RestoreStartIcons();
+    std::wstring searchChoice;
+    void PaintCardSearch(NativePaint &p,PopupRow const &row)const{
+        auto b=row.rect;
+        NativeStartSearchCard::Layout layout(b.right-b.left,b.bottom-b.top);
+        PaintEdit(p,row,(b.bottom-b.top)*.42f);
+        auto r=layout.icon;
+        if(!DesktopGrid()){r.left-=6;r.right-=6;}
+        p.Icon(L"search",{b.left+r.left,b.top+r.top,b.left+r.right,b.top+r.bottom},p.theme.MaterialMuted());
+        auto field=edits.find(row.id);
+        if(field==edits.end()||(!GetWindowTextLengthW(field->second)&&!composingInputs.contains(field->second)))
+            p.Text(NativeStartSearchCard::Hint,{b.left+(DesktopGrid()?layout.field.left:34.f)+2,b.top,b.right-16,b.bottom},
+            NativePanelType::Body,p.theme.MaterialMuted());
+    }
     void LayoutAppsPanel();
     JsonArray AppsSelectorRows(bool letters) const;
     void ShowAppsSelector(PopupRow const &);
@@ -874,6 +1071,7 @@ struct NativePopup
         if(calendarFont)DeleteObject(calendarFont);
     }
     void DestroyHost(){
+        RestoreGridDesktop();
         outsidePointer.Stop();
         TrayMenuAnchor().HostClosed(hwnd);
         if(!hwnd)return;auto old=hwnd;WTSUnRegisterSessionNotification(old);SetWindowLongPtrW(old,GWLP_USERDATA,0);
@@ -994,6 +1192,10 @@ struct NativePopup
     }
     void FinishHide(bool notify=false,bool restore=false)
     {
+        if(hwnd)KillTimer(hwnd,LauncherRetryTimer);
+        searchChoice.clear();
+        layoutOpen=layoutPressed=dockFooter=false;
+        RestoreGridDesktop();
         CancelTrayHover();
         outsidePointer.Stop();
         if (!visible)
@@ -1120,12 +1322,8 @@ struct NativePopup
                 if (row.control == L"text" || row.control == L"password")
                 {
                     if(!hwnd||!visible||dismissing||(MusicView()&&!musicEditing)||(NotificationDrawer()&&NativeNotificationLayout::TimeField(row.id)&&row.id!=quietEditing))continue;
-                    auto edit=EnsureInput(row); // LayoutPreview70 places the field at its final bounds.
-                    if(kind==L"@magic/apps-menu"&&row.id==L"search"){
-                        wchar_t cue[128]{};
-                        SendMessageW(edit,EM_GETCUEBANNER,reinterpret_cast<WPARAM>(cue),std::size(cue));
-                        if(row.label!=cue)SendMessageW(edit,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(row.label.c_str()));
-                    }
+                    EnsureInput(row); // LayoutPreview70 places the field at its final bounds.
+
                 }
             }
             // The reveal control is local UI, never a backend command or field.
@@ -1243,6 +1441,10 @@ struct NativePopup
         packet = value;
         token = nextToken;
         kind = nextKind;
+        if(kind==L"@magic/apps-menu"){
+            DWORD v=1,n=sizeof(v);
+            gridLayout=RegGetValueW(HKEY_CURRENT_USER,GridKey,L"Layout",RRF_RT_REG_DWORD,nullptr,&v,&n)==ERROR_SUCCESS&&v<=2?v:1;
+        }
         // Seed only on open. In-place data refreshes and resize probes keep the live choice.
         if(kind==L"@magic/system-tray")trayList=Bool(Data(),L"trayList");
         status.clear();
@@ -1322,6 +1524,14 @@ struct NativePopup
         float scale = dpi / 96;
         MONITORINFO available{sizeof(available)};
         GetMonitorInfoW(anchorMonitor,&available);
+        gridGame=false;
+        if(kind==L"@magic/apps-menu"){
+            HWND fg=GetForegroundWindow();DWORD pid=0;RECT box{};
+            GetWindowThreadProcessId(fg,&pid);
+            auto m=available.rcMonitor;
+            gridGame=fg&&pid!=GetCurrentProcessId()&&fg!=GetShellWindow()&&!IsIconic(fg)&&GetWindowRect(fg,&box)&&
+                box.left<=m.left&&box.top<=m.top&&box.right>=m.right&&box.bottom>=m.bottom;
+        }
         if(LocalContext())available.rcWork=ContextWorkArea(available.rcWork);
         if(kind==L"@magic/calendar-popup"){calendarMaxHeight=std::max(220.f,(available.rcWork.bottom-available.rcWork.top)/scale-20);height=CalendarHeight();}
         RECT pickerBounds{};
@@ -1337,7 +1547,7 @@ struct NativePopup
             // for a button, foreground display (or pointer fallback) for the Win key.
             ax=(available.rcWork.left+available.rcWork.right)/2;ay=(available.rcWork.top+available.rcWork.bottom)/2;
             Put(payload,L"alignX",std::wstring(L"Center"));Put(payload,L"alignY",std::wstring(L"Center"));
-            if(Bool(data,L"fullscreen")){width=(available.rcWork.right-available.rcWork.left)/scale-24;height=(available.rcWork.bottom-available.rcWork.top)/scale-24;}
+            if(Bool(data,L"fullscreen",true)){width=(available.rcWork.right-available.rcWork.left)/scale-24;height=(available.rcWork.bottom-available.rcWork.top)/scale-24;}
         }
 
         else if(LocalDockPreview()){
@@ -1388,7 +1598,7 @@ struct NativePopup
             if(fit<1){width*=fit*.998f;height*=fit*.998f;}
         }
         if(kind==L"@magic/apps-menu"){
-            auto size=NativeAppsPanel::Size((available.rcWork.right-available.rcWork.left)/scale,(available.rcWork.bottom-available.rcWork.top)/scale,scale,Bool(data,L"fullscreen"));
+            auto size=NativeAppsPanel::Size((available.rcWork.right-available.rcWork.left)/scale,(available.rcWork.bottom-available.rcWork.top)/scale,scale,DesktopGrid());
             width=size.width;height=size.height;
         }else if(kind==L"@magic/power-menu"){
             auto size=PowerMenuSize(available.rcWork,scale,false);
@@ -1430,7 +1640,14 @@ struct NativePopup
             x=host.left;y=host.top;pw=host.right-x;ph=host.bottom-y;
         }
         if(popupRoot)popupRoot.Size({static_cast<float>(pw),static_cast<float>(ph)});if(popupScene)popupScene.Size({static_cast<float>(pw),static_cast<float>(ph)});
-        if(shade){shade.Size({static_cast<float>(pw),static_cast<float>(ph)});shade.IsVisible(Modal());}
+        if(shade){shade.Size({static_cast<float>(pw),static_cast<float>(ph)});shade.IsVisible(Modal()||DesktopGrid());
+            if(DesktopGrid()){
+                DWORD saved=0,bytes=sizeof(saved);
+                if(RegGetValueW(HKEY_CURRENT_USER,GridKey,L"Transparency",RRF_RT_REG_DWORD,nullptr,&saved,&bytes)==ERROR_SUCCESS)
+                    gridTransparency=std::min<DWORD>(saved,100);
+                TintGrid();
+                shade.Opacity(SpringMotionEnabled()?0.f:1.f);
+            }else shade.Brush(app.graphics.compositor.CreateColorBrush({116,0,0,0}));}
         visual.Offset({contentX*scale,contentY*scale,0});
         // User32 clips ordinary popups; modal scrims use a color visual instead
         // of allocating a full-screen bitmap.
@@ -1475,6 +1692,7 @@ struct NativePopup
         // Production still requires actual foreground activation before acceptance.
         struct PaintGuard{bool &value;~PaintGuard(){value=false;}} guard{springPresenting};
         springPresenting=SpringPanel();
+        if(!app.popupCycles&&!passive&&!measurement&&DesktopGrid()&&!app.model.synthetic)PresentLauncherDock();
         ShowWindow(hwnd, measurement&&app.model.synthetic?SW_HIDE:(app.popupCycles || passive || measurement || DockMediaPreview()) ? SW_SHOWNOACTIVATE : SW_SHOW);
         if(DockMediaPreview()&&animatePreview)FadeIn();
         if(SpringPanel()){
@@ -1489,7 +1707,12 @@ struct NativePopup
         if (!app.popupCycles && !passive && !measurement && !DockMediaPreview())
         {
             SetForegroundWindow(hwnd);
+            if(gridGame){
+                SetWindowPos(hwnd,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE|SWP_SHOWWINDOW);
+                SetTimer(hwnd,0x6131,180,nullptr);
+            }
             if(GetForegroundWindow()==hwnd)SetFocus(hwnd);
+
         }
         if(SpringPanel()){
             openPrepareMs=Millis(prepareStart,drawStart);
@@ -1560,7 +1783,7 @@ struct NativePopup
             if(pressedTray>=0){ResetAppsDrag();if(GetCapture()==hwnd)ReleaseCapture();}
         }
         if(!resizePreparing&&TryResizeUpdate(value))return;
-        bool previousPower=PowerView(),previousFullscreen=Bool(Data(),L"fullscreen");
+        bool previousPower=PowerView(),previousFullscreen=Bool(Data(),L"fullscreen",true);
         auto data = value.GetNamedObject(L"data");
         if(LocalDockPreview()&&(Data().HasKey(L"dockMedia")!=data.HasKey(L"dockMedia"))){
             // Window previews use the shared interop compositor; media uses
@@ -1592,15 +1815,17 @@ struct NativePopup
             FocusPowerMenu();
         SetDark(Bool(data,L"dark",dark));
         if(!Str(data,L"title").empty())caption=Str(data,L"title");
-        if(kind==L"@magic/apps-menu"&&previousFullscreen!=Bool(data,L"fullscreen")){
+        if(kind==L"@magic/apps-menu"&&(gridSwitching||previousFullscreen!=Bool(data,L"fullscreen",true))){
             MONITORINFO monitor{sizeof(monitor)};GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&monitor);float scale=dpi/96;
-            auto size=NativeAppsPanel::Size((monitor.rcWork.right-monitor.rcWork.left)/scale,(monitor.rcWork.bottom-monitor.rcWork.top)/scale,scale,Bool(data,L"fullscreen"));
+            auto size=NativeAppsPanel::Size((monitor.rcWork.right-monitor.rcWork.left)/scale,(monitor.rcWork.bottom-monitor.rcWork.top)/scale,scale,DesktopGrid());
             width=size.width;height=size.height;
             int w=static_cast<int>(std::ceil(width*scale)),h=static_cast<int>(std::ceil(height*scale));
             int x=monitor.rcWork.left+(monitor.rcWork.right-monitor.rcWork.left-w)/2;
             int y=monitor.rcWork.top+(monitor.rcWork.bottom-monitor.rcWork.top-h)/2;
             ResetPanelMotion(false);
+            RestoreGridDesktop();
             ResizeSpringHost({x,y,x+w,y+h},monitor.rcWork);
+            if(shade){shade.Size(popupRoot.Size());shade.IsVisible(DesktopGrid());if(DesktopGrid()){TintGrid();PresentLauncherDock();}}
             Release();
         }
         auto focused = focus >= 0 && focus < static_cast<int>(rows.size()) ? rows[focus].key : L"";
@@ -1752,6 +1977,9 @@ struct NativePopup
                      brush.get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     bool SyncPaintMaterial(size_t content){
+        if(DesktopGrid()){
+            glassSheet.Release(popupRoot);ReleaseNativeGlass(popupRoot,materialVisual);return false;
+        }
         auto bounds=MaterialBounds();
         bounds.left+=contentX;bounds.right+=contentX;bounds.top+=contentY;bounds.bottom+=contentY;
         bool previous=Glass(),hadMaterial=static_cast<bool>(materialVisual);
@@ -1807,9 +2035,18 @@ struct NativePopup
             w=previewResize.raster.cx;
             h=previewResize.raster.cy;
         }
+        dockFooter=false;
+        if(DesktopGrid()){
+            float bottom=AlignDockFooter();
+            dockFooter=bottom>0;
+            if(dockFooter)h=std::max(h,int(std::ceil(bottom*dpi/96)));
+        }
         auto clientWidth=w,clientHeight=h;
         float rasterDpi=dpi;
-        if(resizePainting&&resizeRasterScale<1){
+        if(dockFooter&&size_t(w)*h*4>NativeAppsPanel::SurfaceBudget){
+            float factor=std::sqrt(float(NativeAppsPanel::SurfaceBudget-65536)/(4.f*w*h));
+            w=int(w*factor);h=int(h*factor);rasterDpi*=factor;
+        }else if(resizePainting&&resizeRasterScale<1){
             w=static_cast<int>(std::ceil(w*resizeRasterScale));
             h=static_cast<int>(std::ceil(h*resizeRasterScale));
             rasterDpi=dpi*resizeRasterScale;
@@ -1869,6 +2106,7 @@ struct NativePopup
             c->SetTransform(D2D1::Matrix3x2F::Translation(offset.x*96/rasterDpi,offset.y*96/rasterDpi));
             c->Clear(D2D1::ColorF(0,0));
             PaintPreview70(c.get());
+            if(layoutOpen)PaintLayoutChoices(c.get());
             HRESULT hr = interop->EndDraw();
             ended = true;
             check_hresult(hr);
@@ -1925,6 +2163,7 @@ struct NativePopup
             auto action=contextAction;if(action)action(row.id);return;
         }
         if(LocalPicker()){PickerActivate(row);return;}
+        if(kind==L"@magic/apps-menu"&&row.id==L"apps-display"){ChooseGridLayout();return;}
         if(kind==L"@magic/apps-menu"&&(row.id==L"apps-display"||row.id==L"apps-index")){ShowAppsSelector(row);return;}
         if(kind==L"@magic/apps-menu"&&row.id==L"apps-folder-title"){BeginAppsRename(row);return;}
         if(kind==L"@magic/system-tray"&&(row.action==L"tray-grid"||row.action==L"tray-list")){
@@ -2030,6 +2269,9 @@ struct NativePopup
         Emit(action, result);
     }
     virtual D2D1_RECT_F VisualRowBounds(int index)const{auto r=InteractionRegion(index).Visible();if(r.right<r.left||r.bottom<r.top)return {};return r;}
+    bool DockFooterRow(PopupRow const &r)const{
+        return dockFooter&&(NativeAppsPanel::IsShortcut(r)||r.id==L"apps-power");
+    }
     NativeInteractionRegion InteractionRegion(int index)const{
         if(index<0||index>=static_cast<int>(rows.size()))return {};auto const &r=rows[index];
         D2D1_RECT_F viewport{6,6,width-6,height-6};
@@ -2039,7 +2281,7 @@ struct NativePopup
         else if(kind==L"@magic/user-menu")viewport={22,100,width-22,height-20};
         else if(kind==L"@magic/keyboard-selector"&&r.key!=L"settings")viewport={22,58,width-22,height-50};
         else if(kind==L"@magic/apps-menu"&&NativeAppsPanel::IsTile(r))
-            viewport=(NativeAppsPanel::IsChild(r)?appsChildGrid:appsRootGrid).viewport;
+            viewport=r.id.starts_with(L"app:recent-grid:")?r.rect:(NativeAppsPanel::IsChild(r)?appsChildGrid:appsRootGrid).viewport;
         else if(kind==L"@magic/apps-menu"&&r.id.starts_with(L"search-result:"))
             viewport={NativeAppsPanel::Inset,appearanceTop,appsSearchSplit-10,appearanceTop+appearanceView};
         else if(NotificationDrawer()&&NativeNotificationLayout::DrawerRow(r.id))viewport=quietDrawer;
@@ -2051,6 +2293,13 @@ struct NativePopup
         float radius=kind==L"@magic/power-menu"||powerControl?PowerControlRadius(r):
             LocalContext()?NativeContextLayout::ItemRadius:r.action==L"pick"||r.control==L"tray"?NativeMetrics::PanelRadius:
             NativePanelLayout::Reference(kind)?NativeMetrics::PanelRadius:NativeMetrics::ControlRadius;
+        // The aligned footer lives below the panel. Clip input and feedback to
+        // each button instead of the panel mask, keeping gaps and the Dock clear.
+        if(DockFooterRow(r)){
+            auto button=NativeRegion(r.rect,r.rect,9.f,enabled);
+            button.rounded=true;
+            return button;
+        }
         auto region=NativeRegion(r.rect,viewport,radius,enabled);
         if(Flyout()||kind==L"@magic/notifications"){
             region.radius=r.control==L"capture-preview"?CapturePreviewRadius(r.rect):NativeContour::NestedRadius(MaterialBounds(),MaterialRadius(),r.rect);
@@ -2105,7 +2354,10 @@ struct NativePopup
         interactionVisual.Sync(app.graphics.compositor,popupRoot,region,{interactionPoint.x+contentX,interactionPoint.y+contentY},dpi/96,
             !powerFeedback&&NativeMotion(app.model),dark,LocalContext()||flat||file,tint,file?NativeFileSelection::FadeMs:140);
     }
-    bool PanelContains(float x,float y)const{return NativeContour::RoundedContains(MaterialBounds(),MaterialRadius(),x-contentX,y-contentY);}
+    bool PanelContains(float x,float y)const{
+        if(dockFooter)for(auto const &row:rows)
+            if(!row.offscreen&&DockFooterRow(row)&&Inside(row.rect,x-contentX,y-contentY))return true;
+        return NativeContour::RoundedContains(MaterialBounds(),MaterialRadius(),x-contentX,y-contentY);}
     virtual int Hit(float x, float y) const
     {
         if(!PanelContains(x,y))return -1;
@@ -2125,7 +2377,7 @@ struct NativePopup
             return -1;
         }
         for (int i=static_cast<int>(rows.size())-1;i>=0;i--)
-            if ((!generic||Flyout()||LocalDockPreview()||LocalPicker()||LocalContext()||y>=ContentTop()&&y<=height-18||rows[i].id==L"search"||rows[i].id==L"power-refresh"||rows[i].action==L"tray-anchor-edit"||rows[i].action==L"tray-grid"||rows[i].action==L"tray-list")&&!rows[i].offscreen && InteractionRegion(i).Contains(x,y))
+            if ((DockFooterRow(rows[i])||!generic||Flyout()||LocalDockPreview()||LocalPicker()||LocalContext()||y>=ContentTop()&&y<=height-18||rows[i].id==L"search"||rows[i].id==L"power-refresh"||rows[i].action==L"tray-anchor-edit"||rows[i].action==L"tray-grid"||rows[i].action==L"tray-list")&&!rows[i].offscreen && InteractionRegion(i).Contains(x,y))
                 return i;
         return -1;
     }
@@ -2168,6 +2420,7 @@ struct NativePopup
     }
     void Key(UINT key)
     {
+        if(layoutOpen&&key==VK_ESCAPE){ChooseGridLayout();return;}
         if (app.popupCycles)
         {
             if (!app.windows.empty())
@@ -2345,6 +2598,15 @@ struct NativePopup
             return DefWindowProcW(window, message, w, l);
         try
         {
+            if(message==WM_WINDOWPOSCHANGING){
+                auto pos=reinterpret_cast<WINDOWPOS*>(l);
+                auto dock=static_cast<HWND>(GetPropW(window,L"Magic.GridDock"));
+                DWORD owner=0;
+                if(dock&&!(pos->flags&SWP_NOZORDER)&&IsWindowVisible(dock)&&
+                   GetWindowThreadProcessId(dock,&owner)&&owner==GetCurrentProcessId()&&
+                   (pos->hwndInsertAfter==HWND_TOPMOST||pos->hwndInsertAfter==HWND_TOP))
+                    pos->hwndInsertAfter=dock;
+            }
             self->ObserveTrayHover(message,w);
             if(self->dismissing&&((message>=WM_MOUSEFIRST&&message<=WM_MOUSELAST)||message==WM_KEYDOWN||message==WM_CHAR))return 0;
             if((message==WM_LBUTTONDOWN||message==WM_RBUTTONDOWN||message==WM_KEYDOWN||message==WM_MOUSEWHEEL)&&self->MotionPanel()&&!self->LocalDockPreview()){
@@ -2357,6 +2619,7 @@ struct NativePopup
             // should not snap a disclosure already in flight.
             bool finishOnDown=message==WM_LBUTTONDOWN&&!self->ConnectivityPanel();
             if(self->resizeMotion&&(finishOnDown||message==WM_LBUTTONUP||message==WM_RBUTTONDOWN||message==WM_RBUTTONUP||message==WM_KEYDOWN||message==WM_MOUSEWHEEL)){POINT point{GET_X_LPARAM(l),GET_Y_LPARAM(l)};bool client=message!=WM_KEYDOWN&&message!=WM_MOUSEWHEEL;if(client)ClientToScreen(window,&point);self->FinishResize();if(client){ScreenToClient(window,&point);l=MAKELPARAM(point.x,point.y);}}
+            if(self->GridPointer(message,l))return 0;
             if(self->CapturePreviewPointer(message,w,l))return 0;
             if(self->FlyoutPointer(message,w,l))return 0;
             if(self->RangePointer(message,w,l))return 0;
@@ -2553,6 +2816,10 @@ struct NativePopup
                     if(self->MusicView()){self->ScheduleMusicSave();return 0;}
                     if(self->PowerTimerPanel())return 0;
                     SetTimer(window, 83, 120, nullptr);
+                    self->searchChoice.clear();
+                    if(self->kind==L"@magic/apps-menu"&&self->edits.contains(L"search")&&
+                       self->edits.at(L"search")==reinterpret_cast<HWND>(l)&&!self->dismissing)
+                        self->Draw();
                     self->changedEdit=reinterpret_cast<HWND>(l);
                     return 0;
                 }
@@ -2673,6 +2940,21 @@ struct NativePopup
                 }
                 return 0;
             case WM_TIMER:
+                if(w==LauncherRetryTimer){self->RetryLauncherIcons();return 0;}
+                if(w==0x6131){
+                    KillTimer(window,w);
+                    if(self->visible&&!self->dismissing&&self->gridGame&&self->kind==L"@magic/apps-menu"){
+                        MONITORINFO mi{sizeof(mi)};
+                        if(self->DesktopGrid()&&GetMonitorInfoW(MonitorFromWindow(window,MONITOR_DEFAULTTONEAREST),&mi)){
+                            auto r=mi.rcWork;
+                            int pw=static_cast<int>(std::ceil(self->width*self->dpi/96)),ph=static_cast<int>(std::ceil(self->height*self->dpi/96));
+                            int x=(r.left+r.right-pw)/2,y=(r.top+r.bottom-ph)/2;
+                            self->ResizeSpringHost({x,y,x+pw,y+ph},r);
+                        }
+                        SetWindowPos(window,HWND_TOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);
+                    }
+                    return 0;
+                }
                 if(w==NativeTrayHover::Timer){self->TickTrayHover();return 0;}
                 if(w==MusicSaveTimer){self->FlushMusicSave();return 0;}
                 if(w==CenterDragTimer){self->TickCenterDrag();return 0;}
@@ -2763,7 +3045,7 @@ struct NativePopup
                     if(self->LocalPicker())pane=self->PickerPlacement(monitor);
                     else{
                         auto size=NativeAppsPanel::Size((monitor.rcWork.right-monitor.rcWork.left)/scale,(monitor.rcWork.bottom-monitor.rcWork.top)/scale,
-                            scale,Bool(self->Data(),L"fullscreen"));
+                            scale,self->DesktopGrid());
                         self->width=size.width;self->height=size.height;
                         int pw=static_cast<int>(std::ceil(size.width*scale)),ph=static_cast<int>(std::ceil(size.height*scale));
                         int x=monitor.rcWork.left+(monitor.rcWork.right-monitor.rcWork.left-pw)/2;

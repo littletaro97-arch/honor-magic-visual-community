@@ -9,6 +9,6 @@ inline void PaintNativeStartSearch(Window&window,NativePaint&p,Tile const&tile,f
     bool editing=purpose==NativeCardRenderPurpose::Desktop&&window.startSearchKey==tile.key&&window.startSearchEdit&&IsWindowVisible(window.startSearchEdit);
     if(!editing){
         auto text=purpose==NativeCardRenderPurpose::Desktop?window.StartSearchText(tile.key):L"";
-        p.Text(text.empty()?L"搜索应用和本机文件":text,layout.field,NativeCardType::Body,text.empty()?p.theme.MaterialMuted():p.theme.Ink(),NativeCardType::BodyWeight,DWRITE_TEXT_ALIGNMENT_LEADING,1);
+        p.Text(text.empty()?NativeStartSearchCard::Hint:text,layout.field,NativeCardType::Body,text.empty()?p.theme.MaterialMuted():p.theme.Ink(),NativeCardType::BodyWeight,DWRITE_TEXT_ALIGNMENT_LEADING,1);
     }
 }

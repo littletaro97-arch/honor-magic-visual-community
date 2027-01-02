@@ -134,7 +134,7 @@ internal sealed partial class NativeSystemUiSession
             => panel.Add(id, label, command: Local("apps-control", new { kind = operation, value }), control: control, active: active);
         Control("search", "搜索应用和本机文件", "search", control: "text");
         Control("apps-search-submit", "资源管理器", "search-submit");
-        Control("apps-search-web", NativeAppsLayout.BrowserAddressUri(appsSearch) is null ? "在浏览器中搜索" : "在浏览器中打开", "search-web");
+        Control("apps-search-web", "网页搜索 · Enter", "search-web");
         Control("apps-search-back", "返回", "search-back");
         foreach (var facet in SearchFilters)
             Control("search-filter:" + facet.Id, facet.Name, "search-filter", facet.Id, active: appsSearchCategory == facet.Id);
@@ -191,8 +191,10 @@ internal sealed partial class NativeSystemUiSession
 
     private void LaunchSearchItem(SearchEntry item)
     {
-        if (item.App is { } app)
+        if (item.App is { } app){
             Launch(JsonSerializer.SerializeToElement(new { id = app.Id, path = app.Target, umid = app.Aumid }), false);
+            RememberGridApp(app.Id,app.ResolvedExecutable,app.Aumid);
+        }
         else if (WindowsStartSearch.IsLocalPath(item.Path) && (File.Exists(item.Path) || Directory.Exists(item.Path)))
             OpenUri(item.Path);
         else throw new FileNotFoundException("Windows 搜索中的文件已移动或不可访问。");

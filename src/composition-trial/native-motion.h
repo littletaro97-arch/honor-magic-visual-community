@@ -31,6 +31,34 @@ inline void Opacity(Compositor const &c,Visual const &v,float to,int ms){
     a.InsertKeyFrame(1,to,Ease(c));a.Duration(std::chrono::milliseconds(ms));v.StartAnimation(L"Opacity",a);
 }
 // Outer transition from prototypes/panel-motion/windows-fluid-spring-reference.html.
+// App grid only. Keep the Dock and the card picker on their existing timelines.
+namespace AppGrid {
+constexpr float Spread=1.085f;
+constexpr int OpenMs=330,CloseMs=200;
+inline RECT Host(RECT panel,RECT work){
+    const LONG x=static_cast<LONG>(std::ceil((panel.right-panel.left)*(Spread-1)*.5f))+2;
+    const LONG y=static_cast<LONG>(std::ceil((panel.bottom-panel.top)*(Spread-1)*.5f))+2;
+    return {std::max(work.left,panel.left-x),std::max(work.top,panel.top-y),
+            std::min(work.right,panel.right+x),std::min(work.bottom,panel.bottom+y)};
+}
+inline void Play(Compositor const &c,Visual const &v,float3 center,bool closing){
+    v.CenterPoint(center);
+    if(!closing){v.Offset({0,0,0});v.Scale({Spread,Spread,1});v.Opacity(0);}
+    // Retarget from the presentation value when Escape interrupts an opening.
+    auto zoom=c.CreateVector3KeyFrameAnimation();
+    zoom.InsertExpressionKeyFrame(0,L"this.StartingValue");
+    auto curve=closing?c.CreateCubicBezierEasingFunction({.32f,0},{.66f,.6f}):
+        c.CreateCubicBezierEasingFunction({.18f,.72f},{.28f,1});
+    zoom.InsertKeyFrame(1,closing?float3{Spread,Spread,1}:float3{1,1,1},curve);
+    zoom.Duration(std::chrono::milliseconds(closing?CloseMs:OpenMs));
+    auto fade=c.CreateScalarKeyFrameAnimation();
+    fade.InsertExpressionKeyFrame(0,L"this.StartingValue");
+    fade.InsertKeyFrame(1,closing?0.f:1.f,c.CreateCubicBezierEasingFunction({.3f,0},{.55f,1}));
+    fade.Duration(std::chrono::milliseconds(closing?185:215));
+    v.StartAnimation(L"Scale",zoom);
+    v.StartAnimation(L"Opacity",fade);
+}
+}
 namespace FluidPanel {
 constexpr int OpenMs=320,OpenFadeMs=240,CloseMs=185,CloseFadeMs=175;
 constexpr float OpenScale=.94f,CloseScale=.96f,OpenShift=26,CloseShift=14;

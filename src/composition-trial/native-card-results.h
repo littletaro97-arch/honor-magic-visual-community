@@ -105,7 +105,7 @@ struct CardResultSurface {
                     if(!icons.values.contains(key))icons.Load(g,key,s.resultIcons[n],false,64);
                     painted=icons.Draw(dc.get(),key,image,nullptr,true);
                 }
-                if(!painted)p.Icon(row.first==L"设置"?L"settings":row.first==L"应用"?L"app-window":L"file",image,muted);
+                if(!painted)p.Icon(n==0?L"search":row.first==L"设置"?L"settings":row.first==L"应用"?L"app-window":L"file",image,muted);
                 p.Label(row.second,{pad+77,y,w-pad,y+line},14,ink);
             }
             if(int(s.searchRows.size())>s.searchVisible){
@@ -120,6 +120,10 @@ struct CardResultSurface {
 
 inline void Window::ShowCardResults(){
     if(!startSearchEdit)return;
+    if(!searchRows.empty()){
+        searchRows.front().second=searchRows.size()==1&&!searchStatus.empty()
+            ? L"Enter 搜网页 · "+searchStatus : L"按 Enter 用默认浏览器搜索";
+    }
     auto box=CardBounds(startSearchKey);
     POINT origin{};if(!ClientToScreen(hwnd,&origin))return;
     auto px=[&](float v){return LONG(std::lround(v*dpi/96));};
@@ -220,7 +224,7 @@ inline LRESULT CALLBACK Window::CardResultsProc(HWND h,UINT m,WPARAM w,LPARAM l)
 inline void Window::QueueCardResults(){
     KillTimer(startSearchHost,1);
     searchLife.reset();searchRows.clear();searchTicket.clear();searchPressed=-1;
-    searchIndex=searchOffset=0;searchAwaitEnter=false;searchBusy=searchScheduled=false;
+    searchIndex=searchOffset=0;searchBusy=searchScheduled=false;
     resultIcons.clear();
     if(startSearchComposing){CardResultSurface::Close(*this);return;}
     RememberStartSearch();
@@ -229,7 +233,11 @@ inline void Window::QueueCardResults(){
     if(begin==std::wstring::npos){CardResultSurface::Close(*this);return;}
     searchQuery=text.substr(begin,text.find_last_not_of(L" \t\r\n")-begin+1);
     if(!NativeStartSearchCard::ValidQuery(searchQuery)){CardResultSurface::Close(*this);return;}
-    if(searchPopup){searchStatus=L"正在搜索…";InvalidateRect(searchPopup,nullptr,FALSE);}
+    // Row zero is a UI action, never part of the host's ticketed local results.
+    // Make it available before the local search debounce, even for a fast Enter.
+    searchRows.emplace_back(L"网页",L"按 Enter 用默认浏览器搜索");
+    searchStatus=L"正在搜索本机…";
+    if(searchPopup)InvalidateRect(searchPopup,nullptr,FALSE);
     searchLife=std::make_shared<int>(0);searchBusy=true;
     searchScheduled=SetTimer(startSearchHost,1,55,nullptr)!=0;
     if(!searchScheduled)RequestCardResults(L"suggest");
@@ -244,13 +252,15 @@ inline void Window::RequestCardResults(std::wstring phase){
     JsonObject request;Put(request,L"op",std::wstring(L"card-action"));Put(request,L"kind",std::wstring(L"start-search"));
     Put(request,L"board",boardId);Put(request,L"cardId",Str(tile->card,L"id"));Put(request,L"query",searchQuery);
     Put(request,L"x",point.x);Put(request,L"y",point.y);Put(request,L"phase",phase);
-    if(phase!=L"suggest")Put(request,L"ticket",searchTicket);
-    if(phase==L"open"){
-        Put(request,L"choice",searchIndex);AllowSetForegroundWindow(app.parent);
+    if(phase==L"files"||phase==L"open")Put(request,L"ticket",searchTicket);
+    if(phase==L"open"||phase==L"web"){
+        if(phase==L"open")Put(request,L"choice",searchIndex-1);
+        AllowSetForegroundWindow(app.parent);
         if(app.Request(request)){EndStartSearch();Draw();}
+        else{searchBusy=false;MessageBeep(MB_ICONWARNING);}
         return;
     }
-    if(phase==L"suggest"){searchStatus=L"正在搜索…";ShowCardResults();}
+    if(phase==L"suggest")ShowCardResults();
     if(!app.Request(request,[this,weak=std::weak_ptr<int>(searchLife),phase](JsonObject const& reply){
         if(weak.expired())return;
         if(GetFocus()!=startSearchEdit&&GetForegroundWindow()!=startSearchHost){EndStartSearch();Draw();return;}
@@ -258,23 +268,23 @@ inline void Window::RequestCardResults(std::wstring phase){
         searchBusy=false;searchStatus=Str(result,L"message");
         if(!Bool(reply,L"ok")||Bool(result,L"stale")||!searchStatus.empty()){
             if(searchStatus.empty())searchStatus=L"搜索暂不可用";
-            searchRows.clear();searchAwaitEnter=false;ShowCardResults();return;
+            searchRows.resize(1);
+            ShowCardResults();return;
         }
         searchTicket=Str(result,L"ticket");
-        searchRows.clear();
-        resultIcons.clear();
+        searchRows.resize(1);
+        resultIcons.assign(1,std::wstring{});
         if(resultSurface)resultSurface->icons.Clear();
         for(auto const&value:result.GetNamedArray(L"rows",JsonArray{})){
             auto row=value.GetObject();resultIcons.push_back(Str(row,L"icon"));searchRows.emplace_back(Str(row,L"group"),Str(row,L"name"));
         }
-        searchStatus=Bool(result,L"unavailable")?L"部分搜索源不可用":L"未找到结果";
-        if(searchAwaitEnter&&!searchRows.empty()){SubmitStartSearch();return;}
+        searchStatus=Bool(result,L"unavailable")?L"部分搜索源不可用":L"无本机结果";
         if(phase==L"suggest"){
             searchBusy=true;searchStatus=L"正在搜索文件…";
             RequestCardResults(L"files");
         }
         ShowCardResults();
     })){
-        searchBusy=false;searchStatus=L"搜索繁忙，请重试";ShowCardResults();
+        searchBusy=false;searchStatus=L"本机搜索繁忙";ShowCardResults();
     }
 }

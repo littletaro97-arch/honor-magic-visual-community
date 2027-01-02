@@ -72,13 +72,13 @@ inline void Window::BeginStartSearch(std::wstring key){
     auto board=app.model.Find(boardId);if(!board)return;
     startSearchKey=key;startSearchPage=board->pageId;startSearchBefore=StartSearchText(key);
     static bool registered=[](){WNDCLASSEXW c{sizeof(c)};c.lpfnWndProc=StartSearchHostProc;c.hInstance=GetModuleHandleW(nullptr);c.lpszClassName=L"MagicCompositionStartSearchInput";c.hCursor=LoadCursorW(nullptr,IDC_IBEAM);if(!RegisterClassExW(&c))throw_last_error();return true;}();(void)registered;
-    startSearchHost=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,L"MagicCompositionStartSearchInput",L"搜索应用和本机文件",WS_POPUP|WS_CLIPCHILDREN,-30000,-30000,1,1,hwnd,nullptr,GetModuleHandleW(nullptr),this);
+    startSearchHost=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_LAYERED,L"MagicCompositionStartSearchInput",NativeStartSearchCard::Hint,WS_POPUP|WS_CLIPCHILDREN,-30000,-30000,1,1,hwnd,nullptr,GetModuleHandleW(nullptr),this);
     if(!startSearchHost){auto error=GetLastError();EndStartSearch();check_hresult(HRESULT_FROM_WIN32(error));return;}
     startSearchDark=Preview70Theme::systemDark;NativeInputChrome::Layer(startSearchHost,startSearchDark);
     startSearchEdit=CreateWindowExW(0,L"EDIT",startSearchBefore.c_str(),WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,1,1,startSearchHost,nullptr,GetModuleHandleW(nullptr),nullptr);
     if(!startSearchEdit){auto error=GetLastError();EndStartSearch();check_hresult(HRESULT_FROM_WIN32(error));return;}
     SendMessageW(startSearchEdit,EM_SETLIMITTEXT,NativeStartSearchCard::QueryLimit,0);
-    SendMessageW(startSearchEdit,EM_SETCUEBANNER,FALSE,reinterpret_cast<LPARAM>(L"搜索应用和本机文件"));
+    SendMessageW(startSearchEdit,EM_SETCUEBANNER,TRUE,reinterpret_cast<LPARAM>(NativeStartSearchCard::Hint));
     SetWindowSubclass(startSearchEdit,StartSearchEditProc,1,reinterpret_cast<DWORD_PTR>(this));
     SyncStartSearch();if(!startSearchHost)return;
     ShowWindow(startSearchEdit,SW_SHOW);ShowWindow(startSearchHost,SW_SHOWNORMAL);SetForegroundWindow(startSearchHost);SetFocus(startSearchEdit);
@@ -87,9 +87,8 @@ inline void Window::BeginStartSearch(std::wstring key){
 }
 inline void Window::SubmitStartSearch(){
     if(!startSearchEdit||startSearchComposing||!searchLife)return;
-    if(!searchRows.empty()){RequestCardResults(L"open");return;}
-    if(searchBusy)searchAwaitEnter=true;
-    else QueueCardResults();
+    if(searchIndex<0||searchIndex>=int(searchRows.size()))return;
+    RequestCardResults(searchIndex==0?L"web":L"open");
 }
 inline bool Window::StartSearchPointer(float x,float y){
     if(GetKeyState(VK_MENU)&0x8000||!folderId.empty())return false;
@@ -137,7 +136,10 @@ inline LRESULT CALLBACK Window::StartSearchEditProc(HWND field,UINT message,WPAR
         self->NavigateCardResults(GET_WHEEL_DELTA_WPARAM(w)>0?-1:1);return 0;
     }
     if(message==WM_GETDLGCODE)return DLGC_WANTALLKEYS;
-    if(NativeStartSearchCard::SubmitKey(message,w,self->startSearchComposing)){self->SubmitStartSearch();return 0;}
+    if(NativeStartSearchCard::SubmitKey(message,w,self->startSearchComposing)){
+        if(!(l&(1L<<30)))self->SubmitStartSearch(); // Ignore auto-repeat, including a held IME confirmation key.
+        return 0;
+    }
     if(message==WM_KEYDOWN&&!self->startSearchComposing){
         if(w==VK_DOWN||w==VK_UP){self->NavigateCardResults(w==VK_DOWN?1:-1);return 0;}
         if(w==VK_ESCAPE){self->EndStartSearch(true,true);self->Draw();return 0;}
